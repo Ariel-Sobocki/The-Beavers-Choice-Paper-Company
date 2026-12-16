@@ -1,0 +1,13 @@
+# Secrets
+.env
+.env.*
+
+# Generated files
+*.db
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editor
+.vscode/
