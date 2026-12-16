@@ -9,7 +9,7 @@ from sqlalchemy.sql import text
 from datetime import datetime, timedelta
 from typing import Dict, List, Union
 from sqlalchemy import create_engine, Engine
-from smolagents import tool
+from smolagents import LogLevel, OpenAIServerModel, ToolCallingAgent, tool
 
 # Create an SQLite database
 db_engine = create_engine("sqlite:///munder_difflin.db")
@@ -635,6 +635,19 @@ def is_iso_date(date_str: str) -> bool:
         return False
 
 
+def normalize_unit(unit: str) -> Union[str, None]:
+    """Return "unit" or "ream", accepting words like "sheets" or "Reams". None if not valid."""
+    clean_unit = str(unit).strip().lower().rstrip("s")
+    if clean_unit in {"unit", "sheet"}:
+        return "unit"
+    return "ream" if clean_unit == "ream" else None
+
+
+def find_sizes(text: str) -> List[str]:
+    """Return the A sizes written in a text, for example ["A3"]."""
+    return re.findall(r"\bA\d+\b", text.upper())
+
+
 @tool
 def list_inventory(request_date: str) -> dict:
     """
@@ -665,15 +678,19 @@ def list_inventory(request_date: str) -> dict:
 
 
 @tool
-def check_item_stock(item_name: str, quantity: int, unit: str, request_date: str) -> dict:
+def check_item_stock(
+    customer_words: str, item_name: str, quantity: int, unit: str, request_date: str
+) -> dict:
     """
     Check how many units of one catalog product are in stock and how many are missing.
     This tool only reads data: it does not reserve, buy or sell anything.
 
     Args:
-        item_name: Exact product name from the catalog, for example "A4 paper".
+        customer_words: The product as the customer wrote it, with its size and without the
+            quantity, for example "A3 glossy paper".
+        item_name: Exact product name from the catalog, for example "Glossy paper".
         quantity: Amount requested by the customer, exactly as written in the request.
-        unit: "unit" for sheets or single products, or "ream" for reams of paper.
+        unit: "ream" for reams of paper, or "unit" for sheets and any other product.
         request_date: Date of the customer request, as YYYY-MM-DD.
 
     Returns:
@@ -685,14 +702,24 @@ def check_item_stock(item_name: str, quantity: int, unit: str, request_date: str
         return {
             "status": "not_sold",
             "item_name": item_name,
-            "reason": "This product is not in the catalog.",
+            "reason": "We do not sell this product.",
         }
 
+    # A4 is our standard size. Any other size is a different product.
+    for size in find_sizes(customer_words):
+        if size != "A4" and size not in find_sizes(item["item_name"]):
+            return {
+                "status": "not_sold",
+                "item_name": item["item_name"],
+                "reason": f"We do not sell this product in size {size}.",
+            }
+
     # Reject bad data here, so that a wrong value never looks like a valid stock answer
+    unit = normalize_unit(unit)
     reason = None
     if type(quantity) is not int or quantity <= 0:
         reason = "The quantity must be a whole number greater than zero."
-    elif unit not in {"unit", "ream"}:
+    elif unit is None:
         reason = 'The unit must be "unit" or "ream".'
     elif unit == "ream" and item["category"] not in REAM_CATEGORIES:
         reason = "This product is not sold in reams."
@@ -914,7 +941,9 @@ def plan_purchases(quote_lines: List[Dict], request_date: str) -> List[Dict]:
     """
     purchases = []
     for line in quote_lines:
-        stock = check_item_stock(line["item_name"], line["units"], "unit", request_date)
+        stock = check_item_stock(
+            line["item_name"], line["item_name"], line["units"], "unit", request_date
+        )
         if stock["units_missing"] > 0:
             cost = stock["units_missing"] * line["unit_price"] * SUPPLIER_COST_RATE
             purchases.append({
@@ -1081,6 +1110,585 @@ def company_report(report_date: str) -> dict:
 
 # Set up your agents and create an orchestration agent that will manage them.
 
+MODEL_ID = "gpt-4o-mini"
+API_BASE = "https://openai.vocareum.com/v1"
+
+MONTHS = [
+    "january", "february", "march", "april", "may", "june", "july",
+    "august", "september", "october", "november", "december",
+]
+MONTH_PATTERN = "|".join(MONTHS)
+DATE_PATTERN = re.compile(
+    rf"(?P<iso>\d{{4}}-\d{{2}}-\d{{2}})"
+    rf"|(?P<month>{MONTH_PATTERN})\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<year>\d{{4}}))?",
+    re.IGNORECASE,
+)
+# A number followed by a word starts a new line of the order: "200 sheets of A4 paper".
+# "250 gsm" and "100 lb" are paper weights and "$1" is a price, not quantities.
+QUANTITY_PATTERN = re.compile(r"(?<![\w.,$])(\d[\d,]*)\s+(?!gsm\b|lbs?\b)([a-z]+)", re.IGNORECASE)
+PACKAGE_PATTERN = re.compile(r"(packet|pack|box|case|bundle|carton)(e?s)?", re.IGNORECASE)
+
+# The customer message is written by the LLM, so it must not contain facts or internal information.
+# The only numbers allowed are paper sizes, such as A4.
+FORBIDDEN_IN_MESSAGE = re.compile(
+    r"(?<![Aa\d])\d+|[$%\[\]]|\b(cash|profit|margin|database|transaction|agent|tool|error)s?\b", re.IGNORECASE
+)
+SALE_CLAIM = re.compile(
+    r"\b(is|are|been)\s+(now\s+|successfully\s+)?(confirmed|completed|processed|fulfilled|shipped|approved)\b",
+    re.IGNORECASE,
+)
+FULL_ORDER_CLAIM = re.compile(r"\b(all|every|entire|full)\b", re.IGNORECASE)
+
+
+def find_dates(text: str, default_year: int) -> List[str]:
+    """Return the dates written in a text, as YYYY-MM-DD. Impossible dates are ignored."""
+    dates = []
+    for match in DATE_PATTERN.finditer(text):
+        if match["iso"]:
+            date_str = match["iso"]
+        else:
+            month = MONTHS.index(match["month"].lower()) + 1
+            date_str = f"{match['year'] or default_year}-{month:02d}-{int(match['day']):02d}"
+        if is_iso_date(date_str):
+            dates.append(date_str)
+    return dates
+
+
+def split_order_lines(text: str) -> List[Dict]:
+    """
+    Split a customer request into lines, one per quantity.
+
+    Python uses them to check that the LLM did not skip a product or change a quantity.
+
+    Args:
+        text (str): The customer request.
+
+    Returns:
+        List[Dict]: One entry per line: text, quantity and measure (the word after the number).
+    """
+    # Remove the dates first, so that "April 15, 2025 to" is not read as a quantity
+    clean_text = DATE_PATTERN.sub(" ", text)
+    matches = list(QUANTITY_PATTERN.finditer(clean_text))
+    lines = []
+    for position, match in enumerate(matches):
+        is_last = position == len(matches) - 1
+        end = len(clean_text) if is_last else matches[position + 1].start()
+        # A line also ends at a line break or at the end of a sentence
+        line_text = re.split(r"\n|\.\s", clean_text[match.start():end])[0]
+        lines.append({
+            "text": re.sub(r"(?:[\s,;.-]|\b(?:and|by|before|on)\b)+$", "", line_text),
+            "quantity": int(match[1].replace(",", "")),
+            "measure": match[2].lower(),
+        })
+    return lines
+
+
+def describe_item(item_name: str, customer_words: List[str]) -> str:
+    """Return the catalog name and, if they are different, the words used by the customer."""
+    different = [words for words in customer_words if words.lower() != item_name.lower()]
+    if not different:
+        return item_name
+    return f"{item_name} (you asked for: {'; '.join(different)})"
+
+
+class CustomerOrder:
+    """
+    The real state of one customer request.
+
+    The agents decide what to do, but every fact used in the reply is stored here by Python,
+    from the results of the tools.
+    """
+
+    def __init__(self, text: str, request_date: str):
+        self.text = text
+        self.request_date = request_date
+        self.lines = split_order_lines(text)
+        self.dates = find_dates(text, int(request_date[:4]))
+        self.deadline = None
+        self.deliverable = []
+        self.rejected = []
+        self.inventory_done = False
+        self.quote = None
+        self.sale = None
+        self.cancel_reason = None
+        for line in self.lines:
+            line["words"] = None
+            line["result"] = None
+            if PACKAGE_PATTERN.fullmatch(line["measure"]):
+                line["result"] = {
+                    "status": "not_sold",
+                    "reason": "We sell by the unit and not by the package. "
+                              "Please tell us how many units you need.",
+                }
+
+    # --- Checks before a tool runs ---
+
+    def find_call_error(self, tool_name: str, arguments: Dict) -> Union[str, None]:
+        """Return why a tool call does not match the customer request, or None if it is correct."""
+        for date_name in ("request_date", "report_date"):
+            if date_name in arguments and arguments[date_name] != self.request_date:
+                return f"The {date_name} must be {self.request_date}."
+
+        if "deadline" in arguments:
+            error = self._find_deadline_error(arguments["deadline"])
+            if error:
+                return error
+
+        if tool_name == "check_item_stock":
+            return self._find_stock_call_error(arguments)
+        if tool_name in {"calculate_quote", "check_cash", "fulfill_order"}:
+            if self._as_units(arguments["items"]) != self._as_units(self.deliverable):
+                return f"The items must be exactly these: {self.items_to_sell()}"
+        if tool_name == "company_report":
+            if not self.sale or not self.quote["discount_percent"]:
+                return "The report is only needed after a sale with a discount."
+        if tool_name == "fulfill_order":
+            if self.sale:
+                return "This order is already fulfilled. Do not sell it again."
+            if self.quote is None or arguments["quoted_total"] != self.quote["total"]:
+                return "The quoted_total must be the total of the quote."
+        return None
+
+    def _find_deadline_error(self, deadline: str) -> Union[str, None]:
+        if self.deadline and deadline != self.deadline:
+            return f"The deadline must be {self.deadline} for every product."
+        if self.dates and deadline not in self.dates:
+            return f"The deadline must be a date written by the customer: {', '.join(self.dates)}."
+        return None
+
+    def _find_stock_call_error(self, arguments: Dict) -> Union[str, None]:
+        line = self._find_line(arguments["customer_words"], arguments["quantity"])
+        if line is None:
+            return (
+                "The customer_words and the quantity must be copied from the same product of the "
+                f"request. These are the products: {[line['text'] for line in self.lines]}"
+            )
+        if PACKAGE_PATTERN.fullmatch(line["measure"]):
+            return "This product is already rejected, because we do not sell by the package."
+        if line["result"] and line["result"]["status"] in {"in_stock", "needs_reorder"}:
+            return (
+                f"This product is already checked as {line['result']['item_name']}. "
+                "Continue with the next one."
+            )
+        expected_unit = "ream" if line["measure"] in {"ream", "reams"} else "unit"
+        if normalize_unit(arguments["unit"]) != expected_unit:
+            return f'The unit of this product must be "{expected_unit}".'
+        missing_sizes = set(find_sizes(line["text"])) - set(find_sizes(arguments["customer_words"]))
+        if missing_sizes:
+            return f"The customer_words must include the size {', '.join(missing_sizes)}."
+        return None
+
+    def _find_line(self, words: str, quantity: int) -> Union[Dict, None]:
+        """Find the line with that quantity and those words. Prefer one not checked yet."""
+        clean_words = " ".join(str(words).lower().split())
+        matches = [
+            line for line in self.lines
+            if line["quantity"] == quantity
+            and clean_words
+            and clean_words in " ".join(line["text"].lower().split())
+        ]
+        pending = [line for line in matches if line["result"] is None]
+        return (pending or matches or [None])[0]
+
+    @staticmethod
+    def _as_units(items: List[Dict]) -> Union[Dict, None]:
+        """Turn a list of items into {name: units}, to compare two lists in any order."""
+        try:
+            units = {}
+            for item in items:
+                name = find_catalog_item(item["item_name"])["item_name"]
+                units[name] = units.get(name, 0) + item["units"]
+            return units
+        except (TypeError, KeyError, AttributeError):
+            return None
+
+    # --- Results of the tools ---
+
+    def record_result(self, tool_name: str, arguments: Dict, result: Dict) -> None:
+        """Save the result of a tool that succeeded."""
+        if tool_name == "check_item_stock":
+            line = self._find_line(arguments["customer_words"], arguments["quantity"])
+            line["words"] = arguments["customer_words"]
+            line["result"] = result
+        elif tool_name == "check_supplier_delivery" and "deadline" in result:
+            self.deadline = result["deadline"]
+        elif tool_name == "calculate_quote" and result["status"] == "ok":
+            self.quote = result
+        elif tool_name == "fulfill_order":
+            if result["status"] == "fulfilled":
+                self.sale = result
+                self.cancel_reason = None
+            else:
+                self.cancel_reason = result["reason"]
+
+    def pending_lines(self) -> List[str]:
+        """Return the products that the inventory agent has not checked yet."""
+        return [line["text"] for line in self.lines if line["result"] is None]
+
+    def close_inventory(self) -> None:
+        """Split the products into deliverable and rejected, using the real stock and dates."""
+        if self.deadline is None:
+            self.deadline = self.dates[0] if self.dates else "none"
+
+        units_by_item = {}
+        words_by_item = {}
+        for line in self.lines:
+            result = line["result"]
+            if result and result["status"] in {"in_stock", "needs_reorder"}:
+                name = result["item_name"]
+                units_by_item[name] = units_by_item.get(name, 0) + result["units_requested"]
+                words_by_item.setdefault(name, []).append(line["words"])
+            else:
+                reason = (
+                    result["reason"] if result and result["status"] == "not_sold"
+                    else "We could not identify this product. Please send us its name and quantity."
+                )
+                self.rejected.append({"requested": line["text"], "reason": reason})
+
+        # Two lines can be the same product, so stock and dates are calculated for the sum
+        for name, units in units_by_item.items():
+            stock = check_item_stock(name, name, units, "unit", self.request_date)
+            delivery = check_supplier_delivery(
+                name, stock["units_missing"], self.request_date, self.deadline
+            )
+            if delivery["status"] == "too_late":
+                self.rejected.append({
+                    "requested": f"{units:,} x {describe_item(name, words_by_item[name])}",
+                    "reason": f"We cannot deliver it by {self.deadline}. The earliest "
+                              f"delivery date is {delivery['customer_delivery_date']}.",
+                })
+            else:
+                self.deliverable.append({
+                    "item_name": name,
+                    "units": units,
+                    "customer_words": words_by_item[name],
+                    "customer_delivery_date": delivery["customer_delivery_date"],
+                })
+        self.inventory_done = True
+
+    def items_to_sell(self) -> List[Dict]:
+        """Return the deliverable products in the format that the tools need."""
+        return [
+            {"item_name": item["item_name"], "units": item["units"]} for item in self.deliverable
+        ]
+
+    def next_step(self) -> Union[str, None]:
+        """Return the tool that the orchestrator must call next, or None if the order is finished."""
+        if not self.inventory_done:
+            return "ask_inventory_agent"
+        if self.deliverable and self.quote is None:
+            return "ask_quoting_agent"
+        if self.deliverable and self.sale is None and self.cancel_reason is None:
+            return "ask_sales_agent"
+        return None
+
+
+class CheckedAgent(ToolCallingAgent):
+    """A worker whose tool calls are checked against the customer order before they run."""
+
+    order = None
+
+    def execute_tool_call(self, tool_name: str, arguments: Dict) -> Union[Dict, str]:
+        if tool_name == "final_answer" or not isinstance(arguments, dict):
+            return super().execute_tool_call(tool_name, arguments)
+        try:
+            error = self.order.find_call_error(tool_name, arguments)
+        except KeyError as missing:
+            error = f"The argument {missing} is required."
+        if error:
+            return {"status": "rejected_call", "reason": error}
+        result = super().execute_tool_call(tool_name, arguments)
+        self.order.record_result(tool_name, arguments, result)
+        return result
+
+
+INVENTORY_INSTRUCTIONS = """
+You are the inventory agent of a paper company. You check products, you never sell them.
+1. Call list_inventory once to see the exact catalog names.
+2. For EVERY product of the request call check_item_stock. Copy customer_words and quantity from
+   the request. Never convert reams into sheets: use unit "ream".
+3. For every product with status "in_stock" or "needs_reorder" call check_supplier_delivery.
+How to choose item_name:
+- Choose the catalog product that is the same thing. Colors, "high-quality" and the A4 size do not
+  matter: "A4 glossy paper" is "Glossy paper", "white printer paper" is "A4 paper".
+- Choose the most specific name: "construction paper" is "Construction paper", not "Colored paper".
+- Never choose a different kind of product. Balloons, tickets, cardboard and rigid boards are not
+  paper. If no catalog product is the same thing, use the customer's own words as item_name, so
+  that the tool answers "not_sold".
+When all the products are checked, call final_answer exactly once with a short summary.
+"""
+
+QUOTING_INSTRUCTIONS = """
+You are the quoting agent of a paper company. You calculate prices, you never sell.
+1. Call find_similar_quotes once, with one or two words about the products.
+2. Call calculate_quote once with exactly the items you receive.
+3. Call final_answer exactly once with one or two friendly sentences for the customer that explain
+   the price. Say that it uses our standard catalog prices, and mention the bulk discount only if
+   discount_percent is greater than zero. Do not write any number, price, percentage or date.
+"""
+
+SALES_INSTRUCTIONS = """
+You are the sales agent of a paper company. You are the only one who records sales.
+1. Call check_cash with the items you receive.
+2. If the status is "enough_cash", call fulfill_order exactly once. If the status is
+   "not_enough_cash", call it too: it will cancel the order and give the reason for the customer.
+3. If the order was fulfilled and had a discount, call company_report as an internal check.
+4. Call final_answer exactly once with "fulfilled" or "cancelled". Never include cash, stock value
+   or any other amount.
+"""
+
+ORCHESTRATOR_INSTRUCTIONS = """
+You are the orchestrator of a paper company. You delegate the work and write to the customer.
+1. Call ask_inventory_agent.
+2. If there are deliverable items, call ask_quoting_agent. If there are none, go to step 4.
+3. Call ask_sales_agent. The customer has already asked to buy, so do not ask for confirmation.
+Call only one of these tools in each turn, and read its result before the next one.
+4. Call final_answer exactly once with the message for the customer: a greeting and two or three
+   friendly sentences in English. Explain the result using what the tools returned: what was sold,
+   why something could not be sold, and the discount if there is one.
+Do not write any number (except a paper size, such as A4), price, percentage or date, and do not sign the message: the list of
+products, prices, dates and reasons is added below your message automatically.
+Never say that the order is confirmed if the sale status is not "fulfilled".
+"""
+
+
+class PaperCompanySystem:
+    """Multi-agent system: one orchestrator that delegates to inventory, quoting and sales."""
+
+    def __init__(self, verbose: bool = False):
+        self.verbosity = LogLevel.INFO if verbose else LogLevel.OFF
+        self.model = self._create_model()
+        self.order = None
+        self.inventory_agent = self._create_worker(
+            "inventory_agent", "Checks stock and delivery dates.", INVENTORY_INSTRUCTIONS,
+            [list_inventory, check_item_stock, check_supplier_delivery], max_steps=10,
+        )
+        self.quoting_agent = self._create_worker(
+            "quoting_agent", "Calculates prices and discounts.", QUOTING_INSTRUCTIONS,
+            [find_similar_quotes, calculate_quote], max_steps=6,
+        )
+        self.sales_agent = self._create_worker(
+            "sales_agent", "Records purchases and sales.", SALES_INSTRUCTIONS,
+            [check_cash, fulfill_order, company_report], max_steps=6,
+        )
+        self.orchestrator = ToolCallingAgent(
+            tools=self._create_delegation_tools(),
+            model=self.model,
+            name="orchestrator",
+            instructions=ORCHESTRATOR_INSTRUCTIONS,
+            max_steps=8,
+            max_tool_threads=1,
+            verbosity_level=self.verbosity,
+            final_answer_checks=[self._check_final_message],
+        )
+
+    @staticmethod
+    def _create_model() -> OpenAIServerModel:
+        dotenv.load_dotenv()
+        api_key = os.getenv("UDACITY_OPENAI_API_KEY")
+        if not api_key:
+            raise RuntimeError("UDACITY_OPENAI_API_KEY is missing. Add it to the .env file.")
+        return OpenAIServerModel(
+            model_id=MODEL_ID, api_base=API_BASE, api_key=api_key, temperature=0
+        )
+
+    def _create_worker(
+        self, name: str, description: str, instructions: str, tools: List, max_steps: int
+    ) -> CheckedAgent:
+        # One thread: parallel calls would change the same order at the same time
+        return CheckedAgent(
+            tools=tools,
+            model=self.model,
+            name=name,
+            description=description,
+            instructions=instructions,
+            max_steps=max_steps,
+            max_tool_threads=1,
+            verbosity_level=self.verbosity,
+        )
+
+    # --- Delegation ---
+
+    def _create_delegation_tools(self) -> List:
+        """
+        Create the tools that the orchestrator uses to delegate.
+
+        They have no arguments on purpose: Python passes the order to each worker, so the
+        orchestrator cannot change a product, a quantity or a price on the way.
+        """
+
+        @tool
+        def ask_inventory_agent() -> dict:
+            """Ask the inventory agent which products of this request can be delivered on time."""
+            return self._run_inventory()
+
+        @tool
+        def ask_quoting_agent() -> dict:
+            """Ask the quoting agent for the price of the deliverable products."""
+            return self._run_quoting()
+
+        @tool
+        def ask_sales_agent() -> dict:
+            """Ask the sales agent to complete the quoted order."""
+            return self._run_sales()
+
+        return [ask_inventory_agent, ask_quoting_agent, ask_sales_agent]
+
+    def _run_inventory(self) -> Dict:
+        order = self.order
+        if not order.inventory_done:
+            task = f"Request date: {order.request_date}\nCustomer request:\n{order.text}"
+            self.inventory_agent.run(task)
+            if order.pending_lines():
+                # The LLM skipped a product: ask once more, only for what is missing
+                self.inventory_agent.run(
+                    f"{task}\n\nCheck only these products, they are still pending: "
+                    f"{order.pending_lines()}"
+                )
+            order.close_inventory()
+        return {"deliverable": order.deliverable, "rejected": order.rejected}
+
+    def _run_quoting(self) -> Dict:
+        order = self.order
+        if order.next_step() != "ask_quoting_agent":
+            return {"status": "not_needed", "next_step": order.next_step() or "final_answer"}
+        # It does not get the full request, so that it cannot quote a rejected product
+        explanation = self.quoting_agent.run(f"Items to quote: {order.items_to_sell()}")
+        if order.quote is None:
+            return {"status": "failed", "reason": "There is no quote yet. Try once more."}
+        return {
+            "status": "ok",
+            "has_discount": order.quote["discount_percent"] > 0,
+            "explanation": str(explanation),
+        }
+
+    def _run_sales(self) -> Dict:
+        order = self.order
+        if order.next_step() != "ask_sales_agent":
+            return {"status": "not_needed", "next_step": order.next_step() or "final_answer"}
+        # The answer of the sales agent is not used, because it has seen internal information
+        self.sales_agent.run(
+            f"Items: {order.items_to_sell()}\nRequest date: {order.request_date}\n"
+            f"Deadline: {order.deadline}\nQuoted total: {order.quote['total']}\n"
+            f"Discount percent: {order.quote['discount_percent']}"
+        )
+        if order.sale:
+            return {"status": "fulfilled"}
+        if order.cancel_reason:
+            return {"status": "cancelled", "reason": order.cancel_reason}
+        return {"status": "failed", "reason": "The sale was not recorded. Try once more."}
+
+    # --- Customer reply ---
+
+    def _find_message_problem(self, message: str) -> Union[str, None]:
+        """Return why the LLM message cannot be sent to the customer, or None if it is fine."""
+        order = self.order
+        if not isinstance(message, str) or not message.strip():
+            return "The message is empty."
+        forbidden = FORBIDDEN_IN_MESSAGE.search(message)
+        if forbidden:
+            return f'Remove "{forbidden[0]}": no numbers, placeholders or internal information.'
+        if not order.sale and SALE_CLAIM.search(message):
+            return "The sale was not completed, so do not say that it was."
+        if order.rejected and FULL_ORDER_CLAIM.search(message):
+            return 'Some products were rejected, so do not say "all", "every", "entire" or "full".'
+        return None
+
+    def _check_final_message(self, message: str, memory, agent=None) -> bool:
+        """Accept the final answer only when the order is finished and the message is correct."""
+        next_step = self.order.next_step()
+        if next_step:
+            raise ValueError(f"The order is not finished. Call {next_step} first.")
+        problem = self._find_message_problem(message)
+        if problem:
+            raise ValueError(problem)
+        return True
+
+    def _default_message(self) -> str:
+        """Return a fixed message, used when the LLM one is missing or not valid."""
+        if self.order.sale:
+            return "Hello, and thank you for your order. Here are the details."
+        return "Hello, and thank you for contacting us. We are sorry, we could not complete this order."
+
+    def _build_reply(self, message: str) -> str:
+        """Join the LLM message with the real result of the order."""
+        order = self.order
+        parts = [message.strip()]
+
+        if order.sale:
+            delivery_dates = {
+                item["item_name"]: item["customer_delivery_date"] for item in order.sale["items"]
+            }
+            customer_words = {
+                item["item_name"]: item["customer_words"] for item in order.deliverable
+            }
+            parts.append("ORDER CONFIRMED")
+            for line in order.quote["items"]:
+                name = describe_item(line["item_name"], customer_words[line["item_name"]])
+                parts.append(
+                    f"- {line['units']:,} x {name} at ${line['unit_price']:.2f} each: "
+                    f"${line['line_total']:,.2f}. Delivery: {delivery_dates[line['item_name']]}."
+                )
+            parts.append(f"Subtotal: ${order.quote['subtotal']:,.2f}")
+            if order.quote["discount_percent"]:
+                parts.append(
+                    f"Bulk discount: {order.quote['discount_percent']}% "
+                    f"(-${order.quote['discount_amount']:,.2f}), because the order reaches "
+                    f"${DISCOUNT_THRESHOLD:,.0f}."
+                )
+            parts.append(f"Total: ${order.sale['total']:,.2f}")
+        else:
+            parts.append("ORDER NOT COMPLETED: nothing was sold or charged.")
+            if order.cancel_reason:
+                parts.append(f"Reason: {order.cancel_reason}")
+            elif order.deliverable or not order.inventory_done:
+                parts.append("Reason: we could not process the order. Please contact us again.")
+
+        if order.rejected:
+            parts.append("PRODUCTS NOT INCLUDED")
+            for item in order.rejected:
+                parts.append(f"- {item['requested']}: {item['reason']}")
+        return "\n".join(parts)
+
+    def handle_request(self, request_text: str, request_date: str) -> str:
+        """
+        Process one customer request from start to end.
+
+        Args:
+            request_text (str): The message of the customer.
+            request_date (str): Date of the request, as YYYY-MM-DD.
+
+        Returns:
+            str: The reply for the customer.
+        """
+        self.order = CustomerOrder(request_text, request_date)
+        if not self.order.lines:
+            # Without quantities there is nothing to check, and the LLM would invent a reason
+            products = ", ".join(item["item_name"] for item in paper_supplies)
+            return (
+                "Hello, and thank you for contacting us. To prepare your order, please tell us "
+                "each product and its quantity in numbers, for example: 200 sheets of A4 paper.\n"
+                f"These are our products: {products}."
+            )
+
+        for worker in (self.inventory_agent, self.quoting_agent, self.sales_agent):
+            worker.order = self.order
+
+        message = None
+        try:
+            message = self.orchestrator.run(
+                f"Request date: {request_date}\nCustomer request:\n{request_text}"
+            )
+        except Exception as error:
+            # The details are for us. The customer gets the real state of the order.
+            print(f"Error in the agents: {type(error).__name__}: {error}")
+
+        if self._find_message_problem(message):
+            message = self._default_message()
+        return self._build_reply(message)
+
+
+
 
 # Run your test scenarios by writing them here. Make sure to keep track of them.
 
@@ -1105,13 +1713,7 @@ def run_test_scenarios():
     current_cash = report["cash_balance"]
     current_inventory = report["inventory_value"]
 
-    ############
-    ############
-    ############
-    # INITIALIZE YOUR MULTI AGENT SYSTEM HERE
-    ############
-    ############
-    ############
+    paper_company = PaperCompanySystem()
 
     results = []
     for idx, row in quote_requests_sample.iterrows():
@@ -1124,19 +1726,7 @@ def run_test_scenarios():
         print(f"Inventory Value: ${current_inventory:.2f}")
 
         # Process request
-        request_with_date = f"{row['request']} (Date of request: {request_date})"
-
-        ############
-        ############
-        ############
-        # USE YOUR MULTI AGENT SYSTEM TO HANDLE THE REQUEST
-        ############
-        ############
-        ############
-
-        # response = call_your_multi_agent_system(request_with_date)
-        # Temporary placeholder: replace it when the orchestrator is ready (Task 5)
-        response = "PENDING: multi-agent system not implemented yet"
+        response = paper_company.handle_request(row["request"], request_date)
 
         # Update state
         report = generate_financial_report(request_date)

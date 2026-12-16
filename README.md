@@ -3,7 +3,7 @@
 Multi-agent system for a paper company: it checks inventory, prepares quotes and fulfills orders.
 Final project of the Udacity "Multi-Agent Systems" course. The original brief is in [UDACITY_README.md](UDACITY_README.md).
 
-**Status: in progress.** The environment works, the design is defined and the tools are written and tested. The agents are not implemented yet, so there are no evaluation results.
+**Status: in progress.** The tools, the workers and the orchestrator are written. The evaluation with the 20 sample requests is pending.
 
 ## How to run
 
@@ -14,12 +14,12 @@ pip install -r requirements.txt
 python project_starter.py
 ```
 
-The script creates `munder_difflin.db`, goes through the 20 sample requests and writes `test_results.csv`. For now every response is a placeholder.
+The script creates `munder_difflin.db`, goes through the 20 sample requests and writes `test_results.csv`. It needs a `.env` file in this folder or in a parent folder, with the key `UDACITY_OPENAI_API_KEY`. The `.env` file must never be uploaded.
 
 Changes made to the starter so that it runs:
 
 - `init_database()` was called without its required `db_engine` argument.
-- `response` was used without being defined. It now has a temporary placeholder.
+- `response` was used without being defined. It is now the reply of the multi-agent system.
 - `requirements.txt` has the versions I tested on Python 3.14, adds `numpy` and `smolagents`, and drops `typing`, which is part of Python.
 
 ---
@@ -50,7 +50,7 @@ flowchart TD
     S -->|confirmation or rejection reason| O
 
     I <-->|date / stock of all items| I1["list_inventory<br/>Purpose: see what is in stock<br/>Helper: get_all_inventory"]
-    I <-->|item, units requested, date /<br/>units available and missing| I2["check_item_stock<br/>Purpose: units available and missing<br/>Helper: get_stock_level"]
+    I <-->|customer words, item, quantity, date /<br/>units available and missing| I2["check_item_stock<br/>Purpose: units available and missing<br/>Helper: get_stock_level"]
     I <-->|missing units, request date, deadline /<br/>customer delivery date, on time or not| I3["check_supplier_delivery<br/>Purpose: can a reorder arrive on time<br/>Helper: get_supplier_delivery_date"]
 
     Q <-->|keywords / past quotes| Q1["find_similar_quotes<br/>Purpose: context from past quotes<br/>Helper: search_quote_history"]
@@ -74,12 +74,17 @@ flowchart TD
 7. **Purchases and sales are recorded on the request date.** Stock is calculated from the transactions up to a given date, so a sale recorded on a later delivery date would leave those units visible and we could promise them twice. We buy exactly the missing units, so the stock ends at zero and never goes negative. The delivery date is calculated separately and given to the customer.
 8. **An order is saved complete or not at all.** Before writing, `fulfill_order` calculates stock, dates, price and cash again. If anything changed, it cancels the sale and gives the reason, because the quoted total would no longer be valid.
 9. **Supplier purchases are paid with the cash we have before the sale.** We do not count the money the customer is going to pay.
-10. **Four agents are enough.** The limit is five, and a fifth would not have a clear responsibility of its own.
+10. **The LLM understands and Python decides.** The agents match the customer's words to the catalog, choose the steps and write the message. Python checks every tool call against the request before it runs: quantities, sizes, dates, items and total. It also blocks a second sale of the same order.
+11. **The facts of the reply are written by Python.** Products, prices, dates and rejections come from the real result of the tools. The message of the LLM is replaced by a fixed one if it has numbers, internal information or claims a sale that did not happen.
+12. **Four agents are enough.** The limit is five, and a fifth would not have a clear responsibility of its own.
 
 ### Assumptions and limits
 
 - **The supplier charges 80% of the catalog price.** This is my assumption, because the starter has no purchase price. On reordered units we keep 20% of the catalog price, or 10% when the discount applies.
 - **The initial stock leaves no profit.** The starter records it as bought at 100% of the catalog price, so selling it at a discount is a small loss.
+- **A4 is our standard size.** The catalog does not give the size of most papers, so we accept A4 and reject other A sizes, such as A3 or A5.
+- **Quantities must be written in numbers.** A product without one is not processed, and the customer is asked for it.
+- **The sale is not atomic.** `create_transaction` saves each movement separately, so a database failure in the middle of an order could leave it incomplete.
 - **There are no shipping costs** in the starter, so they are not included.
 - **Cash moves on the request date**, even if the delivery is later.
 
