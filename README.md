@@ -3,7 +3,7 @@
 Multi-agent system for a paper company: it checks inventory, prepares quotes and fulfills orders.
 Final project of the Udacity "Multi-Agent Systems" course. The original brief is in [UDACITY_README.md](UDACITY_README.md).
 
-**Status: in progress.** The environment works and the design is a draft. The agents are not implemented yet, so there are no evaluation results.
+**Status: in progress.** The environment works and the design is defined. The agents are not implemented yet, so there are no evaluation results.
 
 ## How to run
 
@@ -26,7 +26,7 @@ Changes made to the starter so that it runs:
 
 # Reflection report
 
-## 1. Architecture (draft)
+## 1. Architecture
 
 I chose `smolagents` and four agents: one orchestrator and three workers.
 
@@ -42,19 +42,19 @@ flowchart TD
     C([Customer]) -->|request and date| O[Orchestrator agent]
     O -->|final answer with reasons| C
 
-    O -->|requested items and deadline| I[Inventory agent]
-    I -->|available items, missing units, delivery dates| O
-    O -->|items that can be delivered| Q[Quoting agent]
+    O -->|requested items, request date, deadline| I[Inventory agent]
+    I -->|deliverable items, units to buy, delivery dates,<br/>rejected items with reasons| O
+    O -->|deliverable items only| Q[Quoting agent]
     Q -->|prices, discount, total| O
     O -->|accepted quote and units to buy| S[Sales agent]
     S -->|confirmation or rejection reason| O
 
     I <-->|date / stock of all items| I1["list_inventory<br/>Purpose: see what is in stock<br/>Helper: get_all_inventory"]
     I <-->|item, date / units| I2["check_item_stock<br/>Purpose: units available and missing<br/>Helper: get_stock_level"]
-    I <-->|units, date / arrival date| I3["check_supplier_delivery<br/>Purpose: can a reorder arrive on time<br/>Helper: get_supplier_delivery_date"]
+    I <-->|missing units, request date, deadline /<br/>arrival date, on time or not| I3["check_supplier_delivery<br/>Purpose: can a reorder arrive on time<br/>Helper: get_supplier_delivery_date"]
 
     Q <-->|keywords / past quotes| Q1["find_similar_quotes<br/>Purpose: context from past quotes<br/>Helper: search_quote_history"]
-    Q <-->|items, units / total| Q2["calculate_quote<br/>Purpose: price and bulk discount<br/>Helper: none, uses the catalog"]
+    Q <-->|items, units / total| Q2["calculate_quote<br/>Purpose: catalog price, 10% off above $500<br/>Helper: none, uses the catalog"]
 
     S <-->|date / cash| S1["check_cash<br/>Purpose: can we pay the supplier<br/>Helper: get_cash_balance"]
     S <-->|quote / transaction ids| S2["fulfill_order<br/>Purpose: record purchases and sales<br/>Helpers: create_transaction, get_stock_level"]
@@ -68,15 +68,17 @@ flowchart TD
 1. **Only the Sales agent writes to the database.** It is simpler, and two agents cannot make conflicting changes.
 2. **If stock is short, we buy the missing units.** We check when the supplier can deliver and then arrange the delivery to the customer.
 3. **We only sell what is in our catalog.** If a request includes a product we do not sell, we tell the customer and continue with the rest.
-4. **There is a 10% discount for large-volume purchases only.**
-5. **Four agents are enough.** The limit is five, and a fifth would not have a clear responsibility of its own.
+4. **Sales above $500 get a 10% discount.** I use the amount and not the number of units because 1,000 sheets of A4 paper cost $50, while 1,000 large posters cost $1,000. The total counts only the items we will really deliver, at catalog price.
+5. **An item that cannot arrive on time is not sold.** We do not buy it either. The customer gets the reason and the earliest possible date, and we continue with the other items.
+6. **Purchases and sales are recorded on the request date.** Stock is calculated from the transactions up to a given date, so a sale recorded on a later delivery date would leave those units visible and we could promise them twice. We buy exactly the missing units, so the stock ends at zero and never goes negative. The delivery date is calculated separately and given to the customer.
+7. **Four agents are enough.** The limit is five, and a fifth would not have a clear responsibility of its own.
 
-### Still to decide
+### Assumptions and limits
 
-- The quantity that counts as large volume.
-- What to do when the supplier would deliver after the customer's deadline.
-- The purchase cost. The starter uses one `unit_price` both for the initial stock purchase and as the catalog price, so a discount on reordered units would be a loss.
-- The date recorded for each purchase and sale.
+- **The supplier charges 80% of the catalog price.** This is my assumption, because the starter has no purchase price. On reordered units we keep 20% of the catalog price, or 10% when the discount applies.
+- **The initial stock leaves no profit.** The starter records it as bought at 100% of the catalog price, so selling it at a discount is a small loss.
+- **There are no shipping costs** in the starter, so they are not included.
+- **Cash moves on the request date**, even if the delivery is later.
 
 ## 2. Starter helper functions
 
@@ -96,7 +98,9 @@ _Pending. To be written from the real `test_results.csv`._
 
 ## 4. Suggested improvements
 
-_Pending. To be based on the problems found in the evaluation._
+_In progress. The rest will be based on the problems found in the evaluation._
+
+1. **Discount coupon for items we cannot deliver on time.** It would give the customer a reason to come back. It needs customer identification and a table of issued coupons, which the current database does not have.
 
 ---
 
@@ -105,8 +109,8 @@ _Pending. To be based on the problems found in the evaluation._
 An item is ticked only when it is finished and checked.
 
 **A. Workflow diagram**
-- [ ] All agents, with responsibilities that do not overlap (draft above)
-- [ ] Every tool with its purpose, helper function, inputs and outputs (draft above)
+- [ ] All agents, with responsibilities that do not overlap (designed, to be checked against the code)
+- [ ] Every tool with its purpose, helper function, inputs and outputs (designed, to be checked against the code)
 
 **B. Implementation**
 - [ ] The code matches the diagram
@@ -119,7 +123,7 @@ An item is ticked only when it is finished and checked.
 - [ ] At least three requests change the cash balance
 - [ ] At least three quotes fulfilled
 - [ ] At least one request not fulfilled, with the reason
-- [ ] Report: architecture and decisions (draft above)
+- [ ] Report: architecture and decisions (written, to be reviewed at the end)
 - [ ] Report: analysis of results and strengths
 - [ ] Report: at least two improvements
 
