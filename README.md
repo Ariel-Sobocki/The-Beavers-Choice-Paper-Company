@@ -3,7 +3,12 @@
 Multi-agent system for a paper company: it checks inventory, prepares quotes and fulfills orders.
 Final project of the Udacity "Multi-Agent Systems" course. The original brief is in [UDACITY_README.md](UDACITY_README.md).
 
-**Status: in progress.** The tools, the workers and the orchestrator are written. The 20 sample requests were evaluated and the results are in [test_results.csv](test_results.csv). The analysis of the results is pending.
+| File | Content |
+|---|---|
+| [project_starter.py](project_starter.py) | Starter functions and the multi-agent system |
+| [workflow_diagram.png](workflow_diagram.png) | Workflow diagram, also included below |
+| [test_results.csv](test_results.csv) | Replies to the 20 sample requests |
+| This README | Reflection report |
 
 ## How to run
 
@@ -14,7 +19,7 @@ pip install -r requirements.txt
 python project_starter.py
 ```
 
-The script creates `munder_difflin.db`, goes through the 20 sample requests and writes `test_results.csv`. It needs a `.env` file in this folder or in a parent folder, with the key `UDACITY_OPENAI_API_KEY`. The `.env` file must never be uploaded.
+The script creates `munder_difflin.db`, goes through the 20 sample requests and writes `test_results.csv`. It takes about 12 minutes. It needs a `.env` file in this folder or in a parent folder, with the key `UDACITY_OPENAI_API_KEY`. The `.env` file must never be uploaded.
 
 Changes made to the starter so that it runs:
 
@@ -42,12 +47,12 @@ flowchart TD
     C([Customer]) -->|request and date| O[Orchestrator agent]
     O -->|final answer with reasons| C
 
-    O -->|requested items, request date, deadline| I[Inventory agent]
-    I -->|deliverable items, units to buy, delivery dates,<br/>rejected items with reasons| O
+    O -->|customer request and date| I[Inventory agent]
+    I -->|deliverable items, delivery dates,<br/>rejected items with reasons| O
     O -->|deliverable items only| Q[Quoting agent]
     Q -->|prices, discount, total| O
-    O -->|accepted quote and units to buy| S[Sales agent]
-    S -->|confirmation or rejection reason| O
+    O -->|items, dates and quoted total| S[Sales agent]
+    S -->|fulfilled or cancellation reason| O
 
     I <-->|date / stock of all items| I1["list_inventory<br/>Purpose: see what is in stock<br/>Helper: get_all_inventory"]
     I <-->|customer words, item, quantity, date /<br/>units available and missing| I2["check_item_stock<br/>Purpose: units available and missing<br/>Helper: get_stock_level"]
@@ -63,6 +68,18 @@ flowchart TD
     S2 -->|only writer| DB[(SQLite database)]
 ```
 
+### How a request moves through the system
+
+1. The **orchestrator** receives the request and calls the inventory agent.
+2. The **inventory agent** finds the catalog product for each item, checks the stock and checks if the missing units can arrive on time. It returns two lists: what we can deliver, and what we cannot with the reason.
+3. If something can be delivered, the **quoting agent** calculates the price. If not, the orchestrator goes to the last step.
+4. The **sales agent** checks the cash, buys the missing units and records the sale.
+5. The **orchestrator** writes the message for the customer, and Python adds the products, prices, dates and reasons.
+
+The orchestrator decides which agent to call, but its tools have no arguments. Python passes the order to each worker, so no product, quantity or price can change on the way.
+
+I divided the work this way because each step needs different information and has a different risk. Only one worker can write to the database, and it only runs after the other two have finished.
+
 ### Decisions
 
 1. **Only the Sales agent writes to the database.** It is simpler, and two agents cannot make conflicting changes.
@@ -76,7 +93,8 @@ flowchart TD
 9. **Supplier purchases are paid with the cash we have before the sale.** We do not count the money the customer is going to pay.
 10. **The LLM understands and Python decides.** The agents match the customer's words to the catalog, choose the steps and write the message. Python checks every tool call against the request before it runs: quantities, sizes, dates, items and total. It also blocks a second sale of the same order.
 11. **The facts of the reply are written by Python.** Products, prices, dates and rejections come from the real result of the tools. The message of the LLM is replaced by a fixed one if it has numbers, internal information or claims a sale that did not happen.
-12. **Four agents are enough.** The limit is five, and a fifth would not have a clear responsibility of its own.
+12. **The same words always get the same product.** When the customer writes a catalog name, Python requires that product. "Printer paper" and "printing paper" are always sold as "A4 paper". Before this rule, the LLM sold them at two different prices.
+13. **Four agents are enough.** The limit is five, and a fifth would not have a clear responsibility of its own.
 
 ### Assumptions and limits
 
@@ -104,40 +122,81 @@ flowchart TD
 
 ## 3. Evaluation results
 
-_Pending. The analysis will be written from [test_results.csv](test_results.csv)._
+I ran the 20 requests of `quote_requests_sample.csv`. The replies are in [test_results.csv](test_results.csv).
+
+| Result | Requests |
+|---|---|
+| Fulfilled completely | 6 (1, 4, 5, 6, 10, 12) |
+| Fulfilled in part, with the reason for the rest | 9 (2, 3, 7, 8, 11, 14, 17, 19, 20) |
+| Not fulfilled, with the reason | 5 (9, 13, 15, 16, 18) |
+| With the 10% discount | 3 (3, 8, 20) |
+
+| | Start | End | Change |
+|---|---|---|---|
+| Cash | $45,059.70 | $47,743.80 | +$2,684.10 |
+| Inventory | $4,940.30 | $3,911.05 | -$1,029.25 |
+| **Total** | **$50,000.00** | **$51,654.85** | **+$1,654.85** |
+
+The 15 fulfilled requests changed the cash balance. The customers asked for 60 products: 31 were sold and 29 were rejected. Of those 29, 16 could not arrive on time and 13 are products, sizes or packages that we do not sell.
+
+### Strengths
+
+- **The LLM understands and Python decides.** This is the main strength. The LLM knows that "A4 glossy paper" is our "Glossy paper", but prices, dates and sales are calculated and checked by Python. I ran the 20 requests three times: the messages changed, but the sold units, the totals and the cash were the same.
+- **The records agree with the replies.** The sales in the database add up to $15,811.50, the same as the totals given to the customers. The stock never went below zero.
+- **Partial orders are not lost.** In request 17 only the paper plates could arrive on time. We sold them and explained the other four products.
+- **Every rejection has a reason**, and when the problem is the date, the reply gives the earliest possible one.
+- **The replies do not show internal information.** I checked that they do not mention cash, margins or supplier costs.
+
+### Weaknesses
+
+- **The system does not offer alternatives.** This is the main weakness. If a product cannot arrive on time, the customer gets a date, but not a similar product or a smaller quantity. In request 18, 1,000 sheets of A4 paper were rejected without offering anything else.
+- **Stock is only bought when a customer asks for it.** Requests 1 and 4 used up the cardstock. Three days later, request 13 needed 200 sheets in two days and we lost the sale.
+- **One order hides the rest.** Request 3 is 74% of the sales ($11,700), because it includes 500 reams. Without it, the result would look much smaller.
+- **The rules were adjusted with these same 20 requests.** Requests written in another way, for example with quantities in words, may work worse. I would need new requests to measure it.
+- **The messages of the LLM need control.** It often writes numbers or dates when it must not, and has to correct itself. This makes each request slower, about 30 seconds.
+
+### What I learned from reading the replies
+
+The totals were correct from the first run, but reading the 20 replies showed problems that the numbers did not:
+
+- In request 14 the LLM changed "poster paper" to "Colored paper".
+- In request 18 the message said that a product could be delivered when nothing had been sold.
+- In request 3 the customer saw 260,000 sheets without knowing where the number came from.
+
+I corrected them with rules in Python, because asking the LLM in the instructions was not enough.
 
 ## 4. Suggested improvements
 
-_In progress. The rest will be based on the problems found in the evaluation._
-
-1. **Discount coupon for items we cannot deliver on time.** It would give the customer a reason to come back. It needs customer identification and a table of issued coupons, which the current database does not have.
+1. **Automatic restocking.** The `inventory` table already has a `min_stock_level` for each product, but the system does not use it. After each sale, the sales agent could buy more units when the stock goes below that level. If we had ordered 200 sheets of cardstock when it ran out on April 5, they would have arrived on April 9, in time for request 13. The cost is that more cash stays in the warehouse.
+2. **Discount coupon for items that cannot arrive on time.** It would give the customer a reason to come back. It needs customer identification and a table of issued coupons with an expiry date, which the current database does not have.
+3. **Offer alternatives.** Before rejecting a product, the inventory agent could suggest a similar one in stock or the quantity that can arrive on time. The customer would have to accept it, so the system would need a conversation with more than one message.
 
 ---
 
 # Rubric status
 
-An item is ticked only when it is finished and checked.
+I checked each item against the code and the results.
 
 **A. Workflow diagram**
-- [ ] All agents, with responsibilities that do not overlap (designed, to be checked against the code)
-- [ ] Every tool with its purpose, helper function, inputs and outputs (designed, to be checked against the code)
+- [x] All agents (four of a maximum of five), with responsibilities that do not overlap
+- [x] Every tool with its purpose, helper function, inputs and outputs
 
 **B. Implementation**
-- [ ] The code matches the diagram
-- [ ] Orchestrator plus inventory, quoting and sales workers
-- [ ] Built with `smolagents`
-- [ ] All seven helper functions used in tools
+- [x] The code matches the diagram
+- [x] Orchestrator plus inventory, quoting and sales workers
+- [x] Built with `smolagents`
+- [x] All seven helper functions used in tools
 
 **C. Evaluation and reflection**
-- [ ] The 20 sample requests evaluated in `test_results.csv`
-- [ ] At least three requests change the cash balance
-- [ ] At least three quotes fulfilled
-- [ ] At least one request not fulfilled, with the reason
-- [ ] Report: architecture and decisions (written, to be reviewed at the end)
-- [ ] Report: analysis of results and strengths
-- [ ] Report: at least two improvements
+- [x] The 20 sample requests evaluated in `test_results.csv`
+- [x] At least three requests change the cash balance (15)
+- [x] At least three quotes fulfilled (15, of which 6 are complete)
+- [x] At least one request not fulfilled, with the reason (5)
+- [x] Report: architecture and decisions
+- [x] Report: analysis of results and strengths
+- [x] Report: at least two improvements (3)
 
 **D. Good practices**
-- [ ] Customer answers are complete and justified
-- [ ] Customer answers have no internal or personal information
-- [ ] Code is readable, commented and modular
+- [x] Customer answers are complete and justified
+- [x] Customer answers have no internal or personal information
+- [x] Code is readable, commented and modular

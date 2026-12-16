@@ -582,23 +582,16 @@ def search_quote_history(search_terms: List[str], limit: int = 5) -> List[Dict]:
         result = conn.execute(text(query), params)
         return [dict(row._mapping) for row in result]
 
-########################
-########################
-########################
-# YOUR MULTI AGENT STARTS HERE
-########################
-########################
-########################
+# ---------------------------------------------------------------------------
+# MULTI-AGENT SYSTEM
+#
+# Customer -> orchestrator -> inventory agent -> quoting agent -> sales agent
+#
+# The LLM understands the request and writes the message.
+# Python checks every tool call, does the calculations and writes the facts.
+# ---------------------------------------------------------------------------
 
-
-# Set up and load your env parameters and instantiate your model.
-
-
-"""Set up tools for your agents to use, these should be methods that combine the database functions above
- and apply criteria to them to ensure that the flow of the system is correct."""
-
-
-# Tools for inventory agent
+# --- Tools of the inventory agent (read only) ---
 
 SHEETS_PER_REAM = 500
 # Only products sold by the sheet can be ordered in reams
@@ -846,7 +839,7 @@ def check_supplier_delivery(
     }
 
 
-# Tools for quoting agent
+# --- Tools of the quoting agent (read only) ---
 
 DISCOUNT_THRESHOLD = 500.00
 DISCOUNT_RATE = 0.10
@@ -967,7 +960,7 @@ def find_similar_quotes(keywords: list[str]) -> dict:
 
 
 
-# Tools for ordering agent
+# --- Tools of the sales agent (the only one that writes to the database) ---
 
 # Assumption: the starter has no purchase price, so we pay 80% of the catalog price
 SUPPLIER_COST_RATE = 0.80
@@ -1153,7 +1146,7 @@ def company_report(report_date: str) -> dict:
 
 
 
-# Set up your agents and create an orchestration agent that will manage them.
+# --- Agents and orchestration ---
 
 MODEL_ID = "gpt-4o-mini"
 API_BASE = "https://openai.vocareum.com/v1"
@@ -1269,6 +1262,7 @@ class CustomerOrder:
     """
 
     def __init__(self, text: str, request_date: str):
+        """Read the products and dates of the request. The other fields are filled by the agents."""
         self.text = text
         self.request_date = request_date
         self.lines = split_order_lines(text)
@@ -1319,6 +1313,7 @@ class CustomerOrder:
         return None
 
     def _find_deadline_error(self, deadline: str) -> Union[str, None]:
+        """Return why a deadline is not the one the customer wrote, or None if it is correct."""
         if self.deadline and deadline != self.deadline:
             return f"The deadline must be {self.deadline} for every product."
         if self.dates and deadline not in self.dates:
@@ -1326,6 +1321,7 @@ class CustomerOrder:
         return None
 
     def _find_stock_call_error(self, arguments: Dict) -> Union[str, None]:
+        """Return why a check_item_stock call does not match the request, or None if it is correct."""
         line = self._find_line(arguments["customer_words"], arguments["quantity"])
         if line is None:
             return (
@@ -1472,6 +1468,7 @@ class CheckedAgent(ToolCallingAgent):
     order = None
 
     def execute_tool_call(self, tool_name: str, arguments: Dict) -> Union[Dict, str]:
+        """Run a tool only if its arguments match the order, and save its result."""
         if tool_name == "final_answer" or not isinstance(arguments, dict):
             return super().execute_tool_call(tool_name, arguments)
         try:
@@ -1540,6 +1537,7 @@ class PaperCompanySystem:
     """Multi-agent system: one orchestrator that delegates to inventory, quoting and sales."""
 
     def __init__(self, verbose: bool = False):
+        """Create the four agents. Use verbose=True to see every step in the terminal."""
         self.verbosity = LogLevel.INFO if verbose else LogLevel.OFF
         self.model = self._create_model()
         self.order = None
@@ -1568,6 +1566,7 @@ class PaperCompanySystem:
 
     @staticmethod
     def _create_model() -> OpenAIServerModel:
+        """Create the LLM client with the key of the .env file."""
         dotenv.load_dotenv()
         api_key = os.getenv("UDACITY_OPENAI_API_KEY")
         if not api_key:
@@ -1579,6 +1578,7 @@ class PaperCompanySystem:
     def _create_worker(
         self, name: str, description: str, instructions: str, tools: List, max_steps: int
     ) -> CheckedAgent:
+        """Create a worker agent with its own instructions and tools."""
         # One thread: parallel calls would change the same order at the same time
         return CheckedAgent(
             tools=tools,
@@ -1619,6 +1619,7 @@ class PaperCompanySystem:
         return [ask_inventory_agent, ask_quoting_agent, ask_sales_agent]
 
     def _run_inventory(self) -> Dict:
+        """Run the inventory agent and return the deliverable and the rejected products."""
         order = self.order
         if not order.inventory_done:
             task = f"Request date: {order.request_date}\nCustomer request:\n{order.text}"
@@ -1633,6 +1634,7 @@ class PaperCompanySystem:
         return {"deliverable": order.deliverable, "rejected": order.rejected}
 
     def _run_quoting(self) -> Dict:
+        """Run the quoting agent for the deliverable products."""
         order = self.order
         if order.next_step() != "ask_quoting_agent":
             return {"status": "not_needed", "next_step": order.next_step() or "final_answer"}
@@ -1647,6 +1649,7 @@ class PaperCompanySystem:
         }
 
     def _run_sales(self) -> Dict:
+        """Run the sales agent and return only the status of the sale."""
         order = self.order
         if order.next_step() != "ask_sales_agent":
             return {"status": "not_needed", "next_step": order.next_step() or "final_answer"}
@@ -1796,10 +1799,10 @@ class PaperCompanySystem:
 
 
 
-# Run your test scenarios by writing them here. Make sure to keep track of them.
+# --- Evaluation ---
 
 def run_test_scenarios():
-    
+    """Process every request of quote_requests_sample.csv and save the replies in test_results.csv."""
     print("Initializing Database...")
     init_database(db_engine)
     try:
