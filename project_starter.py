@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
 import os
+import re
 import time
 import dotenv
 import ast
@@ -774,6 +775,124 @@ def check_supplier_delivery(
 
 
 # Tools for quoting agent
+
+DISCOUNT_THRESHOLD = 500.00
+DISCOUNT_RATE = 0.10
+MAX_SIMILAR_QUOTES = 3
+# Search more quotes than we need, because some are discarded
+QUOTE_SEARCH_LIMIT = 50
+# Dollar amounts and percentages, for example "$1,250.50" or "10%"
+PRICE_PATTERN = re.compile(r"\$\s?\d[\d,]*(?:\.\d+)?|\d+(?:\.\d+)?\s?%")
+
+
+@tool
+def calculate_quote(items: list[dict]) -> dict:
+    """
+    Calculate the price of an order at catalog prices, with the bulk discount if it applies.
+    Include only the products that can be delivered to the customer.
+
+    Args:
+        items: Products to quote. Each one is a dictionary with "item_name" (exact catalog
+            name) and "units" (the units_requested value returned by check_item_stock).
+
+    Returns:
+        A dictionary with status "ok", the price of each product, the subtotal, the discount
+        and the total, or status "invalid_request" and the reason.
+    """
+    if not isinstance(items, list) or not items:
+        return {"status": "invalid_request", "reason": "Send at least one product."}
+
+    # Add up the units per product, in case the request repeats one
+    units_by_item = {}
+    for line in items:
+        if not isinstance(line, dict) or set(line) != {"item_name", "units"}:
+            return {
+                "status": "invalid_request",
+                "reason": 'Each product needs exactly "item_name" and "units".',
+            }
+        item = find_catalog_item(str(line["item_name"]))
+        if item is None:
+            return {
+                "status": "invalid_request",
+                "reason": f"{line['item_name']} is not in the catalog.",
+            }
+        if type(line["units"]) is not int or line["units"] <= 0:
+            return {
+                "status": "invalid_request",
+                "reason": f"The units of {item['item_name']} must be a whole number greater than zero.",
+            }
+        name = item["item_name"]
+        units_by_item[name] = units_by_item.get(name, 0) + line["units"]
+
+    quote_lines = []
+    for name, units in units_by_item.items():
+        unit_price = find_catalog_item(name)["unit_price"]
+        quote_lines.append({
+            "item_name": name,
+            "units": units,
+            "unit_price": unit_price,
+            "line_total": round(units * unit_price, 2),
+        })
+
+    # Round before comparing, so that a subtotal of exactly $500 gets the discount
+    subtotal = round(sum(line["line_total"] for line in quote_lines), 2)
+    discount_rate = DISCOUNT_RATE if subtotal >= DISCOUNT_THRESHOLD else 0.0
+    discount_amount = round(subtotal * discount_rate, 2)
+
+    return {
+        "status": "ok",
+        "items": quote_lines,
+        "subtotal": subtotal,
+        "discount_percent": round(discount_rate * 100),
+        "discount_amount": discount_amount,
+        "total": round(subtotal - discount_amount, 2),
+    }
+
+
+@tool
+def find_similar_quotes(keywords: list[str]) -> dict:
+    """
+    Find explanations of past quotes, as a reference for tone and wording only.
+    Prices are hidden: the only valid prices are the ones returned by calculate_quote.
+
+    Args:
+        keywords: Words that describe the order, most important first, one word each,
+            for example ["cardstock", "ceremony"].
+
+    Returns:
+        A dictionary with status "ok", the keywords that matched and up to three explanations,
+        or status "no_results", or status "invalid_request" and the reason.
+    """
+    if not isinstance(keywords, list) or not all(isinstance(word, str) for word in keywords):
+        return {"status": "invalid_request", "reason": "The keywords must be a list of words."}
+
+    # "%" and "_" are wildcards in the search, and an empty word would match every quote
+    search_terms = [re.sub(r"[%_]", "", word).strip() for word in keywords]
+    search_terms = [word for word in search_terms if word]
+    if not search_terms:
+        return {"status": "invalid_request", "reason": "Send at least one keyword."}
+
+    # The search needs every word to match, so drop the last one until something is found
+    while search_terms:
+        # Failed quotes were saved with a negative total and an error as the explanation
+        quotes = [
+            quote
+            for quote in search_quote_history(search_terms, limit=QUOTE_SEARCH_LIMIT)
+            if quote["total_amount"] > 0
+        ]
+        if quotes:
+            return {
+                "status": "ok",
+                "matched_keywords": search_terms,
+                "explanations": [
+                    PRICE_PATTERN.sub("[hidden]", quote["quote_explanation"])
+                    for quote in quotes[:MAX_SIMILAR_QUOTES]
+                ],
+            }
+        search_terms = search_terms[:-1]
+
+    return {"status": "no_results", "reason": "No past quotes match these keywords."}
+
 
 
 # Tools for ordering agent
