@@ -33,7 +33,7 @@ Changes made to the starter so that it runs:
 
 ## 1. Architecture
 
-I chose `smolagents` and four agents: one orchestrator and three workers.
+I chose `smolagents` and four agents: one orchestrator and three workers. All of them use the model `gpt-4o-mini`, through the OpenAI-compatible API of Vocareum that the course provides.
 
 | Agent | Responsibility | What it does not do |
 |---|---|---|
@@ -137,7 +137,18 @@ I ran the 20 requests of `quote_requests_sample.csv`. The replies are in [test_r
 | Inventory | $4,940.30 | $3,911.05 | -$1,029.25 |
 | **Total** | **$50,000.00** | **$51,654.85** | **+$1,654.85** |
 
-The 15 fulfilled requests changed the cash balance. The customers asked for 60 products: 31 were sold and 29 were rejected. Of those 29, 16 could not arrive on time and 13 are products, sizes or packages that we do not sell.
+The 15 fulfilled requests changed the cash balance. The customers asked for 60 products: 31 were sold and 29 were rejected. Of those 29, 15 could not arrive on time and 14 are products, sizes or packages that we do not sell.
+
+### Tests of the Python checks
+
+Before the full evaluation, the Python checks were tested separately with 28 cases that do not call the LLM. All of them pass with the final code. They cover:
+
+- **Wrong tool calls:** a changed quantity, date or deadline, reams counted as sheets, and a product the customer did not ask for.
+- **Sales:** no sale without a quote or with a wrong total, and no second sale of the same order.
+- **Messages:** text with prices, cash, or a sale that did not happen is blocked.
+- **Failures:** if the API fails, nothing is sold and the customer does not see the technical error.
+
+The test scripts were temporary and are not in this repository.
 
 ### Strengths
 
