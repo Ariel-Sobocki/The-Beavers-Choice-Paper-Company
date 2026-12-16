@@ -8,6 +8,7 @@ from sqlalchemy.sql import text
 from datetime import datetime, timedelta
 from typing import Dict, List, Union
 from sqlalchemy import create_engine, Engine
+from smolagents import tool
 
 # Create an SQLite database
 db_engine = create_engine("sqlite:///munder_difflin.db")
@@ -597,6 +598,179 @@ def search_quote_history(search_terms: List[str], limit: int = 5) -> List[Dict]:
 
 
 # Tools for inventory agent
+
+SHEETS_PER_REAM = 500
+# Only products sold by the sheet can be ordered in reams
+REAM_CATEGORIES = {"paper", "specialty"}
+# The customer receives the goods one day after we have all the units
+CUSTOMER_DELIVERY_DAYS = 1
+
+def find_catalog_item(item_name: str) -> Union[Dict, None]:
+    """
+    Find a product in the catalog by its exact name, ignoring case and extra spaces.
+
+    Partial matches are rejected on purpose: "A3 glossy paper" must not match
+    "Glossy paper", because the customer would receive a different product.
+
+    Args:
+        item_name (str): The product name to look up.
+
+    Returns:
+        Dict or None: The catalog entry (item_name, category, unit_price),
+                      or None if the company does not sell that product.
+    """
+    clean_name = " ".join(item_name.lower().split())
+    for item in paper_supplies:
+        if item["item_name"].lower() == clean_name:
+            return item
+    return None
+
+
+def is_iso_date(date_str: str) -> bool:
+    """Return True if the text is a real date written as YYYY-MM-DD."""
+    try:
+        return datetime.strptime(date_str, "%Y-%m-%d").strftime("%Y-%m-%d") == date_str
+    except (ValueError, TypeError):
+        return False
+
+
+@tool
+def list_inventory(request_date: str) -> dict:
+    """
+    List every product in the catalog with its units in stock on a date.
+    Use it to find the exact catalog name of each product the customer asks for.
+    A product with 0 units is still sold: it can be ordered from the supplier.
+
+    Args:
+        request_date: Date of the customer request, as YYYY-MM-DD.
+
+    Returns:
+        A dictionary with status "ok", the date and the stock of each product,
+        or status "invalid_request" and the reason.
+    """
+    if not is_iso_date(request_date):
+        return {
+            "status": "invalid_request",
+            "reason": "The request date must be a real date written as YYYY-MM-DD.",
+        }
+
+    # get_all_inventory leaves out products without stock, so we start from the catalog
+    units_in_stock = get_all_inventory(request_date)
+    stock = {
+        item["item_name"]: int(units_in_stock.get(item["item_name"], 0))
+        for item in paper_supplies
+    }
+    return {"status": "ok", "request_date": request_date, "stock": stock}
+
+
+@tool
+def check_item_stock(item_name: str, quantity: int, unit: str, request_date: str) -> dict:
+    """
+    Check how many units of one catalog product are in stock and how many are missing.
+    This tool only reads data: it does not reserve, buy or sell anything.
+
+    Args:
+        item_name: Exact product name from the catalog, for example "A4 paper".
+        quantity: Amount requested by the customer, exactly as written in the request.
+        unit: "unit" for sheets or single products, or "ream" for reams of paper.
+        request_date: Date of the customer request, as YYYY-MM-DD.
+
+    Returns:
+        A dictionary with a status: "in_stock", "needs_reorder", "not_sold" or
+        "invalid_request". The first two include the units requested, available and missing.
+    """
+    item = find_catalog_item(item_name)
+    if item is None:
+        return {
+            "status": "not_sold",
+            "item_name": item_name,
+            "reason": "This product is not in the catalog.",
+        }
+
+    # Reject bad data here, so that a wrong value never looks like a valid stock answer
+    reason = None
+    if type(quantity) is not int or quantity <= 0:
+        reason = "The quantity must be a whole number greater than zero."
+    elif unit not in {"unit", "ream"}:
+        reason = 'The unit must be "unit" or "ream".'
+    elif unit == "ream" and item["category"] not in REAM_CATEGORIES:
+        reason = "This product is not sold in reams."
+    elif not is_iso_date(request_date):
+        reason = "The request date must be a real date written as YYYY-MM-DD."
+    if reason:
+        return {"status": "invalid_request", "item_name": item["item_name"], "reason": reason}
+
+    units_requested = quantity * SHEETS_PER_REAM if unit == "ream" else quantity
+    stock = get_stock_level(item["item_name"], request_date)
+    units_available = int(stock["current_stock"].iloc[0])
+    units_missing = max(units_requested - units_available, 0)
+
+    return {
+        "status": "needs_reorder" if units_missing > 0 else "in_stock",
+        "item_name": item["item_name"],
+        "units_requested": units_requested,
+        "units_available": units_available,
+        "units_missing": units_missing,
+    }
+
+
+@tool
+def check_supplier_delivery(
+    item_name: str, units_missing: int, request_date: str, deadline: str
+) -> dict:
+    """
+    Calculate when the customer would receive one product and whether it meets the deadline.
+    This tool only calculates dates: it does not place any supplier order.
+
+    Args:
+        item_name: Exact product name from the catalog, for example "A4 paper".
+        units_missing: The units_missing value returned by check_item_stock. Use 0 if nothing is missing.
+        request_date: Date of the customer request, as YYYY-MM-DD.
+        deadline: Date the customer needs the product, as YYYY-MM-DD, or "none" if not stated.
+
+    Returns:
+        A dictionary with a status: "on_time", "too_late", "no_deadline", "not_sold" or
+        "invalid_request". The first three include the date the customer would receive the product.
+    """
+    item = find_catalog_item(item_name)
+    if item is None:
+        return {
+            "status": "not_sold",
+            "item_name": item_name,
+            "reason": "This product is not in the catalog.",
+        }
+
+    reason = None
+    if type(units_missing) is not int or units_missing < 0:
+        reason = "The missing units must be a whole number, zero or greater."
+    elif not is_iso_date(request_date):
+        reason = "The request date must be a real date written as YYYY-MM-DD."
+    elif deadline != "none" and not is_iso_date(deadline):
+        reason = 'The deadline must be a real date written as YYYY-MM-DD, or "none".'
+    if reason:
+        return {"status": "invalid_request", "item_name": item["item_name"], "reason": reason}
+
+    # With nothing to buy, all the units are already here on the request date
+    ready_date = request_date
+    if units_missing > 0:
+        ready_date = get_supplier_delivery_date(request_date, units_missing)
+
+    customer_date = datetime.fromisoformat(ready_date) + timedelta(days=CUSTOMER_DELIVERY_DAYS)
+    customer_delivery_date = customer_date.strftime("%Y-%m-%d")
+
+    if deadline == "none":
+        status = "no_deadline"
+    else:
+        # ISO dates can be compared as text
+        status = "on_time" if customer_delivery_date <= deadline else "too_late"
+
+    return {
+        "status": status,
+        "item_name": item["item_name"],
+        "units_missing": units_missing,
+        "customer_delivery_date": customer_delivery_date,
+        "deadline": deadline,
+    }
 
 
 # Tools for quoting agent

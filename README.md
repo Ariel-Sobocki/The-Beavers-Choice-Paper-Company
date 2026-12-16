@@ -3,7 +3,7 @@
 Multi-agent system for a paper company: it checks inventory, prepares quotes and fulfills orders.
 Final project of the Udacity "Multi-Agent Systems" course. The original brief is in [UDACITY_README.md](UDACITY_README.md).
 
-**Status: in progress.** The environment works and the design is defined. The agents are not implemented yet, so there are no evaluation results.
+**Status: in progress.** The environment works, the design is defined and the inventory tools are written. The agents are not implemented yet, so there are no evaluation results.
 
 ## How to run
 
@@ -50,11 +50,11 @@ flowchart TD
     S -->|confirmation or rejection reason| O
 
     I <-->|date / stock of all items| I1["list_inventory<br/>Purpose: see what is in stock<br/>Helper: get_all_inventory"]
-    I <-->|item, date / units| I2["check_item_stock<br/>Purpose: units available and missing<br/>Helper: get_stock_level"]
-    I <-->|missing units, request date, deadline /<br/>arrival date, on time or not| I3["check_supplier_delivery<br/>Purpose: can a reorder arrive on time<br/>Helper: get_supplier_delivery_date"]
+    I <-->|item, units requested, date /<br/>units available and missing| I2["check_item_stock<br/>Purpose: units available and missing<br/>Helper: get_stock_level"]
+    I <-->|missing units, request date, deadline /<br/>customer delivery date, on time or not| I3["check_supplier_delivery<br/>Purpose: can a reorder arrive on time<br/>Helper: get_supplier_delivery_date"]
 
     Q <-->|keywords / past quotes| Q1["find_similar_quotes<br/>Purpose: context from past quotes<br/>Helper: search_quote_history"]
-    Q <-->|items, units / total| Q2["calculate_quote<br/>Purpose: catalog price, 10% off above $500<br/>Helper: none, uses the catalog"]
+    Q <-->|items, units / total| Q2["calculate_quote<br/>Purpose: catalog price, 10% off from $500<br/>Helper: none, uses the catalog"]
 
     S <-->|date / cash| S1["check_cash<br/>Purpose: can we pay the supplier<br/>Helper: get_cash_balance"]
     S <-->|quote / transaction ids| S2["fulfill_order<br/>Purpose: record purchases and sales<br/>Helpers: create_transaction, get_stock_level"]
@@ -68,10 +68,11 @@ flowchart TD
 1. **Only the Sales agent writes to the database.** It is simpler, and two agents cannot make conflicting changes.
 2. **If stock is short, we buy the missing units.** We check when the supplier can deliver and then arrange the delivery to the customer.
 3. **We only sell what is in our catalog.** If a request includes a product we do not sell, we tell the customer and continue with the rest.
-4. **Sales above $500 get a 10% discount.** I use the amount and not the number of units because 1,000 sheets of A4 paper cost $50, while 1,000 large posters cost $1,000. The total counts only the items we will really deliver, at catalog price.
+4. **Sales of $500 or more get a 10% discount.** I use the amount and not the number of units because 1,000 sheets of A4 paper cost $50, while 1,000 large posters cost $1,000. The total counts only the items we will really deliver, at catalog price. Past quotes only help to word the explanation and never change the price, because their totals were rounded by hand and some are not reliable.
 5. **An item that cannot arrive on time is not sold.** We do not buy it either. The customer gets the reason and the earliest possible date, and we continue with the other items.
-6. **Purchases and sales are recorded on the request date.** Stock is calculated from the transactions up to a given date, so a sale recorded on a later delivery date would leave those units visible and we could promise them twice. We buy exactly the missing units, so the stock ends at zero and never goes negative. The delivery date is calculated separately and given to the customer.
-7. **Four agents are enough.** The limit is five, and a fifth would not have a clear responsibility of its own.
+6. **The customer receives each item the day after we have all its units.** That is the day after the request if it is in stock, or the day after the supplier delivers if we have to buy. This date is the one compared with the customer's deadline.
+7. **Purchases and sales are recorded on the request date.** Stock is calculated from the transactions up to a given date, so a sale recorded on a later delivery date would leave those units visible and we could promise them twice. We buy exactly the missing units, so the stock ends at zero and never goes negative. The delivery date is calculated separately and given to the customer.
+8. **Four agents are enough.** The limit is five, and a fifth would not have a clear responsibility of its own.
 
 ### Assumptions and limits
 
