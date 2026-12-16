@@ -3,7 +3,7 @@
 Multi-agent system for a paper company: it checks inventory, prepares quotes and fulfills orders.
 Final project of the Udacity "Multi-Agent Systems" course. The original brief is in [UDACITY_README.md](UDACITY_README.md).
 
-**Status: in progress.** The environment works, the design is defined and the inventory tools are written. The agents are not implemented yet, so there are no evaluation results.
+**Status: in progress.** The environment works, the design is defined and the tools are written and tested. The agents are not implemented yet, so there are no evaluation results.
 
 ## How to run
 
@@ -56,8 +56,8 @@ flowchart TD
     Q <-->|keywords / past quotes| Q1["find_similar_quotes<br/>Purpose: context from past quotes<br/>Helper: search_quote_history"]
     Q <-->|items, units / total| Q2["calculate_quote<br/>Purpose: catalog price, 10% off from $500<br/>Helper: none, uses the catalog"]
 
-    S <-->|date / cash| S1["check_cash<br/>Purpose: can we pay the supplier<br/>Helper: get_cash_balance"]
-    S <-->|quote / transaction ids| S2["fulfill_order<br/>Purpose: record purchases and sales<br/>Helpers: create_transaction, get_stock_level"]
+    S <-->|items, units, date /<br/>enough cash or not| S1["check_cash<br/>Purpose: can we pay the supplier<br/>Helpers: get_cash_balance, get_stock_level"]
+    S <-->|items, units, dates, quoted total /<br/>transaction ids or cancellation reason| S2["fulfill_order<br/>Purpose: check everything again, then<br/>record purchases and sales<br/>Helpers: create_transaction, get_stock_level,<br/>get_supplier_delivery_date, get_cash_balance"]
     S <-->|date / report| S3["company_report<br/>Purpose: internal check after large orders<br/>Helper: generate_financial_report"]
 
     S2 -->|only writer| DB[(SQLite database)]
@@ -72,7 +72,9 @@ flowchart TD
 5. **An item that cannot arrive on time is not sold.** We do not buy it either. The customer gets the reason and the earliest possible date, and we continue with the other items.
 6. **The customer receives each item the day after we have all its units.** That is the day after the request if it is in stock, or the day after the supplier delivers if we have to buy. This date is the one compared with the customer's deadline.
 7. **Purchases and sales are recorded on the request date.** Stock is calculated from the transactions up to a given date, so a sale recorded on a later delivery date would leave those units visible and we could promise them twice. We buy exactly the missing units, so the stock ends at zero and never goes negative. The delivery date is calculated separately and given to the customer.
-8. **Four agents are enough.** The limit is five, and a fifth would not have a clear responsibility of its own.
+8. **An order is saved complete or not at all.** Before writing, `fulfill_order` calculates stock, dates, price and cash again. If anything changed, it cancels the sale and gives the reason, because the quoted total would no longer be valid.
+9. **Supplier purchases are paid with the cash we have before the sale.** We do not count the money the customer is going to pay.
+10. **Four agents are enough.** The limit is five, and a fifth would not have a clear responsibility of its own.
 
 ### Assumptions and limits
 

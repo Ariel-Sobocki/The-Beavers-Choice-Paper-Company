@@ -897,6 +897,187 @@ def find_similar_quotes(keywords: list[str]) -> dict:
 
 # Tools for ordering agent
 
+# Assumption: the starter has no purchase price, so we pay 80% of the catalog price
+SUPPLIER_COST_RATE = 0.80
+
+
+def plan_purchases(quote_lines: List[Dict], request_date: str) -> List[Dict]:
+    """
+    List the units that must be bought from the supplier to complete an order.
+
+    Args:
+        quote_lines (List[Dict]): The "items" returned by calculate_quote.
+        request_date (str): Date of the customer request, as YYYY-MM-DD.
+
+    Returns:
+        List[Dict]: One entry per product with missing units: item_name, units and cost.
+    """
+    purchases = []
+    for line in quote_lines:
+        stock = check_item_stock(line["item_name"], line["units"], "unit", request_date)
+        if stock["units_missing"] > 0:
+            cost = stock["units_missing"] * line["unit_price"] * SUPPLIER_COST_RATE
+            purchases.append({
+                "item_name": line["item_name"],
+                "units": stock["units_missing"],
+                "cost": round(cost, 2),
+            })
+    return purchases
+
+
+def can_pay(purchases: List[Dict], request_date: str) -> bool:
+    """Return True if the cash we have before the sale covers all the purchases."""
+    total_cost = round(sum(purchase["cost"] for purchase in purchases), 2)
+    return total_cost <= round(get_cash_balance(request_date), 2)
+
+
+@tool
+def check_cash(items: list[dict], request_date: str) -> dict:
+    """
+    Check if the company has enough cash to buy the missing units of an order.
+    It does not return amounts, because they are internal information.
+
+    Args:
+        items: Products of the order. Each one is a dictionary with "item_name" and "units",
+            the same list sent to calculate_quote.
+        request_date: Date of the customer request, as YYYY-MM-DD.
+
+    Returns:
+        A dictionary with a status: "enough_cash", "not_enough_cash" or "invalid_request".
+    """
+    quote = calculate_quote(items)
+    if quote["status"] != "ok":
+        return quote
+    if not is_iso_date(request_date):
+        return {
+            "status": "invalid_request",
+            "reason": "The request date must be a real date written as YYYY-MM-DD.",
+        }
+    purchases = plan_purchases(quote["items"], request_date)
+    return {"status": "enough_cash" if can_pay(purchases, request_date) else "not_enough_cash"}
+
+
+@tool
+def fulfill_order(
+    items: list[dict], request_date: str, deadline: str, quoted_total: float
+) -> dict:
+    """
+    Complete an order: buy the missing units from the supplier and record the sale.
+    Call it only once per order. It checks stock, dates, price and cash again, and if
+    anything fails it saves nothing.
+
+    Args:
+        items: Products of the order. Each one is a dictionary with "item_name" and "units",
+            the same list sent to calculate_quote.
+        request_date: Date of the customer request, as YYYY-MM-DD.
+        deadline: Date the customer needs the products, as YYYY-MM-DD, or "none" if not stated.
+        quoted_total: The "total" returned by calculate_quote for these items.
+
+    Returns:
+        A dictionary with status "fulfilled", the products, delivery dates, total and
+        transaction ids, or status "cancelled" and the reason.
+    """
+    # 1. Check everything before writing. A "cancelled" result means nothing was saved.
+    quote = calculate_quote(items)
+    if quote["status"] != "ok":
+        return {"status": "cancelled", "reason": quote["reason"]}
+    if type(quoted_total) not in {int, float} or round(quoted_total, 2) != quote["total"]:
+        return {"status": "cancelled", "reason": "The total does not match the quote."}
+    if not is_iso_date(request_date):
+        return {
+            "status": "cancelled",
+            "reason": "The request date must be a real date written as YYYY-MM-DD.",
+        }
+
+    purchases = plan_purchases(quote["items"], request_date)
+    units_to_buy = {purchase["item_name"]: purchase["units"] for purchase in purchases}
+
+    delivery_dates = {}
+    for line in quote["items"]:
+        name = line["item_name"]
+        delivery = check_supplier_delivery(name, units_to_buy.get(name, 0), request_date, deadline)
+        if delivery["status"] == "invalid_request":
+            return {"status": "cancelled", "reason": delivery["reason"]}
+        if delivery["status"] == "too_late":
+            return {
+                "status": "cancelled",
+                "reason": f"{name} cannot arrive by {deadline}. "
+                          f"The earliest delivery date is {delivery['customer_delivery_date']}.",
+            }
+        delivery_dates[name] = delivery["customer_delivery_date"]
+
+    if not can_pay(purchases, request_date):
+        # The customer may read this reason, so it does not mention our cash
+        return {"status": "cancelled", "reason": "We cannot restock the missing units right now."}
+
+    # 2. Write. Purchases go first, so the stock never goes below zero.
+    transaction_ids = []
+    for purchase in purchases:
+        transaction_ids.append(create_transaction(
+            purchase["item_name"], "stock_orders", purchase["units"], purchase["cost"], request_date
+        ))
+
+    # The last product takes the rounding difference, so the sales add up to the total
+    remaining_total = quote["total"]
+    sold_items = []
+    for position, line in enumerate(quote["items"], start=1):
+        if position == len(quote["items"]):
+            sale_price = remaining_total
+        else:
+            sale_price = round(line["line_total"] * (1 - quote["discount_percent"] / 100), 2)
+            remaining_total = round(remaining_total - sale_price, 2)
+        transaction_ids.append(create_transaction(
+            line["item_name"], "sales", line["units"], sale_price, request_date
+        ))
+        sold_items.append({
+            "item_name": line["item_name"],
+            "units": line["units"],
+            "customer_delivery_date": delivery_dates[line["item_name"]],
+        })
+
+    return {
+        "status": "fulfilled",
+        "items": sold_items,
+        "total": quote["total"],
+        "transaction_ids": transaction_ids,
+    }
+
+
+@tool
+def company_report(report_date: str) -> dict:
+    """
+    Get the financial situation of the company. Internal use only: never share it with a customer.
+
+    Args:
+        report_date: Date of the report, as YYYY-MM-DD.
+
+    Returns:
+        A dictionary with status "ok", cash, inventory value, total assets and best sellers,
+        or status "invalid_request" and the reason.
+    """
+    if not is_iso_date(report_date):
+        return {
+            "status": "invalid_request",
+            "reason": "The report date must be a real date written as YYYY-MM-DD.",
+        }
+
+    report = generate_financial_report(report_date)
+    return {
+        "status": "ok",
+        "internal_only": True,
+        "report_date": report_date,
+        "cash_balance": round(float(report["cash_balance"]), 2),
+        "inventory_value": round(float(report["inventory_value"]), 2),
+        "total_assets": round(float(report["total_assets"]), 2),
+        # The opening balance is stored as a sale without a product, so it is left out
+        "best_sellers": [
+            product["item_name"]
+            for product in report["top_selling_products"]
+            if isinstance(product["item_name"], str)
+        ],
+    }
+
+
 
 # Set up your agents and create an orchestration agent that will manage them.
 
