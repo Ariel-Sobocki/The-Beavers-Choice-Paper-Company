@@ -648,6 +648,43 @@ def find_sizes(text: str) -> List[str]:
     return re.findall(r"\bA\d+\b", text.upper())
 
 
+def find_board_words(text: str) -> List[str]:
+    """Return the words for rigid boards in a text, for example ["boards"] or ["cardboard"]."""
+    return re.findall(r"\b(?:card)?boards?\b", text.lower())
+
+
+def find_expected_item(product_text: str) -> Union[str, None]:
+    """
+    Return the catalog product that the customer names directly, or None if it is not clear.
+
+    The LLM must use it, so the same words always get the same product and the same price.
+    """
+    text = " ".join(product_text.lower().split())
+    # The catalog has no "printer paper", so we always sell our standard A4 paper
+    if re.search(r"\b(?:printer|printing) paper\b", text):
+        return "A4 paper"
+    if re.search(r"(?:^|\bof )a4 paper\b", text):
+        return "A4 paper"
+    # Without the size, "glossy A4 paper" and "A4 glossy paper" are both "glossy paper"
+    text = " ".join(re.sub(r"\ba\d+\b", " ", text).split())
+    # The name must end the product: "kraft paper envelopes" is not "Kraft paper"
+    names = [
+        item["item_name"] for item in paper_supplies
+        if re.search(
+            rf"\b{re.escape(item['item_name'].lower())}(?=$|\s*[(,;]|\s+(?:in|with)\b)", text
+        )
+    ]
+    return max(names, key=len, default=None)
+
+
+def find_unconfirmed_claims(text: str, item_name: str) -> List[str]:
+    """Return the environmental claims in a text that the catalog name does not confirm."""
+    claims = re.findall(
+        r"\b(?:biodegradable|compostable|recyclable|recycled|eco-friendly)\b", text.lower()
+    )
+    return sorted({claim for claim in claims if claim not in item_name.lower()})
+
+
 @tool
 def list_inventory(request_date: str) -> dict:
     """
@@ -713,6 +750,14 @@ def check_item_stock(
                 "item_name": item["item_name"],
                 "reason": f"We do not sell this product in size {size}.",
             }
+
+    # We sell paper. A rigid board is a different product, even in the same size.
+    if find_board_words(customer_words) and not find_board_words(item["item_name"]):
+        return {
+            "status": "not_sold",
+            "item_name": item["item_name"],
+            "reason": "We do not sell rigid boards, only paper.",
+        }
 
     # Reject bad data here, so that a wrong value never looks like a valid stock answer
     unit = normalize_unit(unit)
@@ -1126,6 +1171,7 @@ DATE_PATTERN = re.compile(
 # A number followed by a word starts a new line of the order: "200 sheets of A4 paper".
 # "250 gsm" and "100 lb" are paper weights and "$1" is a price, not quantities.
 QUANTITY_PATTERN = re.compile(r"(?<![\w.,$])(\d[\d,]*)\s+(?!gsm\b|lbs?\b)([a-z]+)", re.IGNORECASE)
+REAM_WORDS = {"ream", "reams"}
 PACKAGE_PATTERN = re.compile(r"(packet|pack|box|case|bundle|carton)(e?s)?", re.IGNORECASE)
 
 # The customer message is written by the LLM, so it must not contain facts or internal information.
@@ -1137,6 +1183,14 @@ SALE_CLAIM = re.compile(
     r"\b(is|are|been)\s+(now\s+|successfully\s+)?(confirmed|completed|processed|fulfilled|shipped|approved)\b",
     re.IGNORECASE,
 )
+# If nothing was sold, the message cannot offer a delivery ("cannot be delivered" is fine)
+DELIVERY_CLAIM = re.compile(
+    r"\b(can|will|able to)\s+(still\s+|only\s+)?(be\s+(delivered|provided|supplied)|deliver|provide|supply)\b"
+    r"|\b(is|are)\s+available\b",
+    re.IGNORECASE,
+)
+# Dates are calculated by Python, so the LLM must not compare them
+TIME_COMPARISON = re.compile(r"\b(earlier|later|sooner|days?|weeks?|tomorrow)\b", re.IGNORECASE)
 FULL_ORDER_CLAIM = re.compile(r"\b(all|every|entire|full)\b", re.IGNORECASE)
 
 
@@ -1181,6 +1235,21 @@ def split_order_lines(text: str) -> List[Dict]:
             "measure": match[2].lower(),
         })
     return lines
+
+
+def get_asked_words(lines: List[Dict]) -> List[str]:
+    """
+    Return what the customer asked for, to show it next to the catalog name.
+
+    The quantities are included when the units we sell are not the number the customer wrote.
+    """
+    has_reams = any(line["measure"] in REAM_WORDS for line in lines)
+    if len(lines) == 1 and not has_reams:
+        return [lines[0]["words"]]
+    words = [line["text"].split(" for ")[0] for line in lines]
+    if has_reams:
+        words.append(f"1 ream = {SHEETS_PER_REAM} sheets")
+    return words
 
 
 def describe_item(item_name: str, customer_words: List[str]) -> str:
@@ -1270,12 +1339,20 @@ class CustomerOrder:
                 f"This product is already checked as {line['result']['item_name']}. "
                 "Continue with the next one."
             )
-        expected_unit = "ream" if line["measure"] in {"ream", "reams"} else "unit"
+        expected_unit = "ream" if line["measure"] in REAM_WORDS else "unit"
         if normalize_unit(arguments["unit"]) != expected_unit:
             return f'The unit of this product must be "{expected_unit}".'
-        missing_sizes = set(find_sizes(line["text"])) - set(find_sizes(arguments["customer_words"]))
-        if missing_sizes:
-            return f"The customer_words must include the size {', '.join(missing_sizes)}."
+        # The tool rejects some sizes and boards, so the LLM cannot leave those words out.
+        # The text after "for" is the purpose of the order: "for our board meeting".
+        product_text = line["text"].split(" for ")[0]
+        expected_item = find_expected_item(product_text)
+        if expected_item and find_catalog_item(arguments["item_name"]) != find_catalog_item(expected_item):
+            return f'The item_name of this product must be "{expected_item}".'
+        key_words = set(find_sizes(product_text) + find_board_words(product_text))
+        sent_words = arguments["customer_words"]
+        missing_words = key_words - set(find_sizes(sent_words) + find_board_words(sent_words))
+        if missing_words:
+            return f"The customer_words must include: {', '.join(sorted(missing_words))}."
         return None
 
     def _find_line(self, words: str, quantity: int) -> Union[Dict, None]:
@@ -1331,13 +1408,17 @@ class CustomerOrder:
             self.deadline = self.dates[0] if self.dates else "none"
 
         units_by_item = {}
-        words_by_item = {}
+        lines_by_item = {}
+        claims_by_item = {}
         for line in self.lines:
             result = line["result"]
             if result and result["status"] in {"in_stock", "needs_reorder"}:
                 name = result["item_name"]
                 units_by_item[name] = units_by_item.get(name, 0) + result["units_requested"]
-                words_by_item.setdefault(name, []).append(line["words"])
+                lines_by_item.setdefault(name, []).append(line)
+                claims_by_item.setdefault(name, set()).update(
+                    find_unconfirmed_claims(line["text"], name)
+                )
             else:
                 reason = (
                     result["reason"] if result and result["status"] == "not_sold"
@@ -1347,13 +1428,14 @@ class CustomerOrder:
 
         # Two lines can be the same product, so stock and dates are calculated for the sum
         for name, units in units_by_item.items():
+            lines = lines_by_item[name]
             stock = check_item_stock(name, name, units, "unit", self.request_date)
             delivery = check_supplier_delivery(
                 name, stock["units_missing"], self.request_date, self.deadline
             )
             if delivery["status"] == "too_late":
                 self.rejected.append({
-                    "requested": f"{units:,} x {describe_item(name, words_by_item[name])}",
+                    "requested": f"{units:,} x {describe_item(name, get_asked_words(lines))}",
                     "reason": f"We cannot deliver it by {self.deadline}. The earliest "
                               f"delivery date is {delivery['customer_delivery_date']}.",
                 })
@@ -1361,7 +1443,8 @@ class CustomerOrder:
                 self.deliverable.append({
                     "item_name": name,
                     "units": units,
-                    "customer_words": words_by_item[name],
+                    "customer_words": get_asked_words(lines),
+                    "unconfirmed_claims": sorted(claims_by_item[name]),
                     "customer_delivery_date": delivery["customer_delivery_date"],
                 })
         self.inventory_done = True
@@ -1410,7 +1493,7 @@ You are the inventory agent of a paper company. You check products, you never se
 3. For every product with status "in_stock" or "needs_reorder" call check_supplier_delivery.
 How to choose item_name:
 - Choose the catalog product that is the same thing. Colors, "high-quality" and the A4 size do not
-  matter: "A4 glossy paper" is "Glossy paper", "white printer paper" is "A4 paper".
+  matter: "A4 glossy paper" is "Glossy paper", any "printer paper" is "A4 paper".
 - Choose the most specific name: "construction paper" is "Construction paper", not "Colored paper".
 - Never choose a different kind of product. Balloons, tickets, cardboard and rigid boards are not
   paper. If no catalog product is the same thing, use the customer's own words as item_name, so
@@ -1448,6 +1531,7 @@ Call only one of these tools in each turn, and read its result before the next o
    why something could not be sold, and the discount if there is one.
 Do not write any number (except a paper size, such as A4), price, percentage or date, and do not sign the message: the list of
 products, prices, dates and reasons is added below your message automatically.
+Do not say how soon or how late a product can arrive, only if it can meet the requested date.
 Never say that the order is confirmed if the sale status is not "fulfilled".
 """
 
@@ -1588,8 +1672,21 @@ class PaperCompanySystem:
         forbidden = FORBIDDEN_IN_MESSAGE.search(message)
         if forbidden:
             return f'Remove "{forbidden[0]}": no numbers, placeholders or internal information.'
+        comparison = TIME_COMPARISON.search(message)
+        if comparison:
+            return f'Remove "{comparison[0]}": do not compare dates, they are added automatically.'
+        for item in order.deliverable:
+            for claim in item["unconfirmed_claims"]:
+                if claim in message.lower():
+                    return f'Do not say "{claim}": our catalog does not confirm it.'
         if not order.sale and SALE_CLAIM.search(message):
             return "The sale was not completed, so do not say that it was."
+        delivery_claim = None if order.sale else DELIVERY_CLAIM.search(message)
+        if delivery_claim:
+            return (
+                f'Remove "{delivery_claim[0]}": nothing was sold. Say only which products '
+                "we cannot deliver by the requested date or do not sell."
+            )
         if order.rejected and FULL_ORDER_CLAIM.search(message):
             return 'Some products were rejected, so do not say "all", "every", "entire" or "full".'
         return None
@@ -1622,6 +1719,9 @@ class PaperCompanySystem:
             customer_words = {
                 item["item_name"]: item["customer_words"] for item in order.deliverable
             }
+            unconfirmed_claims = {
+                item["item_name"]: item["unconfirmed_claims"] for item in order.deliverable
+            }
             parts.append("ORDER CONFIRMED")
             for line in order.quote["items"]:
                 name = describe_item(line["item_name"], customer_words[line["item_name"]])
@@ -1629,6 +1729,12 @@ class PaperCompanySystem:
                     f"- {line['units']:,} x {name} at ${line['unit_price']:.2f} each: "
                     f"${line['line_total']:,.2f}. Delivery: {delivery_dates[line['item_name']]}."
                 )
+                claims = unconfirmed_claims[line["item_name"]]
+                if claims:
+                    parts.append(
+                        f"  Please note: our catalog does not confirm that this product is "
+                        f"{' or '.join(claims)}."
+                    )
             parts.append(f"Subtotal: ${order.quote['subtotal']:,.2f}")
             if order.quote["discount_percent"]:
                 parts.append(

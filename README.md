@@ -3,7 +3,7 @@
 Multi-agent system for a paper company: it checks inventory, prepares quotes and fulfills orders.
 Final project of the Udacity "Multi-Agent Systems" course. The original brief is in [UDACITY_README.md](UDACITY_README.md).
 
-**Status: in progress.** The tools, the workers and the orchestrator are written. The evaluation with the 20 sample requests is pending.
+**Status: in progress.** The tools, the workers and the orchestrator are written. The 20 sample requests were evaluated and the results are in [test_results.csv](test_results.csv). The analysis of the results is pending.
 
 ## How to run
 
@@ -83,6 +83,8 @@ flowchart TD
 - **The supplier charges 80% of the catalog price.** This is my assumption, because the starter has no purchase price. On reordered units we keep 20% of the catalog price, or 10% when the discount applies.
 - **The initial stock leaves no profit.** The starter records it as bought at 100% of the catalog price, so selling it at a discount is a small loss.
 - **A4 is our standard size.** The catalog does not give the size of most papers, so we accept A4 and reject other A sizes, such as A3 or A5.
+- **Rigid boards are not paper.** Poster boards and cardboard are rejected, because the catalog has no boards.
+- **We do not promise what the catalog does not say.** If a customer asks for "biodegradable" plates, we sell "Paper plates" and the reply says that the catalog does not confirm it.
 - **Quantities must be written in numbers.** A product without one is not processed, and the customer is asked for it.
 - **The sale is not atomic.** `create_transaction` saves each movement separately, so a database failure in the middle of an order could leave it incomplete.
 - **There are no shipping costs** in the starter, so they are not included.
@@ -102,7 +104,7 @@ flowchart TD
 
 ## 3. Evaluation results
 
-_Pending. To be written from the real `test_results.csv`._
+_Pending. The analysis will be written from [test_results.csv](test_results.csv)._
 
 ## 4. Suggested improvements
 

@@ -1,0 +1,153 @@
+request_id,request_date,cash_balance,inventory_value,response
+1,2025-04-01,45124.7,4875.3,"Hello! Thank you for your order. I'm pleased to inform you that we have successfully fulfilled your request for A4 glossy paper, heavy cardstock (white), and colored paper (assorted colors). Everything will be delivered by the requested date. If you have any further questions or need assistance, feel free to reach out!
+ORDER CONFIRMED
+- 200 x Glossy paper (you asked for: A4 glossy paper) at $0.20 each: $40.00. Delivery: 2025-04-02.
+- 100 x Cardstock (you asked for: heavy cardstock (white)) at $0.15 each: $15.00. Delivery: 2025-04-02.
+- 100 x Colored paper (you asked for: colored paper (assorted colors)) at $0.10 each: $10.00. Delivery: 2025-04-02.
+Subtotal: $65.00
+Total: $65.00"
+2,2025-04-03,45152.7,4875.3,"Hello! Thank you for your order. We are pleased to inform you that we have successfully fulfilled your request for colorful poster paper and party streamers. Unfortunately, we do not sell balloons, so that part of your request could not be fulfilled. If you have any further questions or need assistance, feel free to reach out!
+ORDER CONFIRMED
+- 500 x Poster paper (you asked for: colorful poster paper) at $0.25 each: $125.00. Delivery: 2025-04-08.
+- 300 x Party streamers (you asked for: streamers) at $0.05 each: $15.00. Delivery: 2025-04-08.
+Subtotal: $140.00
+Total: $140.00
+PRODUCTS NOT INCLUDED
+- 200 balloons for the parade: We do not sell this product."
+3,2025-04-04,46463.58,4861.7,"Hello! Thank you for your order. We are pleased to inform you that we can deliver sheets of A4 paper by the specified date, and a discount has been applied due to the bulk order. Unfortunately, we do not sell A3 paper, so that part of your request could not be fulfilled. If you have any further questions or need assistance, feel free to reach out!
+ORDER CONFIRMED
+- 260,000 x A4 paper (you asked for: 10,000 sheets of A4 paper; 500 reams of printer paper; 1 ream = 500 sheets) at $0.05 each: $13,000.00. Delivery: 2025-04-12.
+Subtotal: $13,000.00
+Bulk discount: 10% (-$1,300.00), because the order reaches $500.
+Total: $11,700.00
+PRODUCTS NOT INCLUDED
+- 5,000 sheets of A3 paper: We do not sell this product in size A3."
+4,2025-04-05,46540.479999999996,4787.45,"Hello! Thank you for your order. We are pleased to inform you that we have successfully processed your request for high-quality cardstock and A4 size printer paper. Both items can be delivered by the requested dates. We appreciate your business and look forward to serving you again!
+ORDER CONFIRMED
+- 500 x Cardstock (you asked for: high-quality, recycled cardstock) at $0.15 each: $75.00. Delivery: 2025-04-06.
+  Please note: our catalog does not confirm that this product is recycled.
+- 250 x A4 paper (you asked for: A4 size printer paper) at $0.05 each: $12.50. Delivery: 2025-04-10.
+Subtotal: $87.50
+Total: $87.50"
+5,2025-04-05,46607.479999999996,4737.45,"Hello! Thank you for your order. I am pleased to inform you that we have successfully processed your request for colored paper, cardstock in various colors, and decorative washi tape. All items can be delivered by the requested date. If you have any further questions or need assistance, feel free to reach out!
+ORDER CONFIRMED
+- 500 x Colored paper (you asked for: 8.5""x11"" colored paper) at $0.10 each: $50.00. Delivery: 2025-04-06.
+- 300 x Cardstock (you asked for: cardstock in various colors) at $0.15 each: $45.00. Delivery: 2025-04-10.
+- 200 x Decorative adhesive tape (washi tape) (you asked for: decorative washi tape) at $0.20 each: $40.00. Delivery: 2025-04-10.
+Subtotal: $135.00
+Total: $135.00"
+6,2025-04-06,46623.479999999996,4737.45,"Hello! Thank you for your order of colorful construction paper, white printer paper, and cardstock. I'm pleased to inform you that all items can be delivered on time, which meets your requested date. We appreciate your business!
+ORDER CONFIRMED
+- 500 x Construction paper (you asked for: colorful construction paper) at $0.07 each: $35.00. Delivery: 2025-04-11.
+- 300 x A4 paper (you asked for: white printer paper) at $0.05 each: $15.00. Delivery: 2025-04-11.
+- 200 x Cardstock (you asked for: cardstock in various colors) at $0.15 each: $30.00. Delivery: 2025-04-11.
+Subtotal: $80.00
+Total: $80.00"
+7,2025-04-07,46711.4,4660.049999999999,"Hello! Thank you for your order of paper supplies for your upcoming exhibition. We are pleased to inform you that we can deliver glossy A4 paper and heavyweight cardstock on time. Unfortunately, we do not offer matte A3 paper or poster boards in the requested sizes. Your order has been successfully fulfilled. If you have any further questions or need assistance, feel free to reach out!
+ORDER CONFIRMED
+- 500 x Glossy paper (you asked for: glossy A4 paper) at $0.20 each: $100.00. Delivery: 2025-04-12.
+- 200 x Cardstock (you asked for: heavyweight cardstock) at $0.15 each: $30.00. Delivery: 2025-04-12.
+Subtotal: $130.00
+Total: $130.00
+PRODUCTS NOT INCLUDED
+- 1000 sheets of matte A3 paper: We do not sell this product in size A3.
+- 300 poster boards (24"" x 36""): We do not sell rigid boards, only paper."
+8,2025-04-07,46763.399999999994,4660.049999999999,"Hello! Thank you for your order of paper supplies for your upcoming ceremony. We are pleased to inform you that we can deliver glossy paper, matte paper, and recycled paper soon. Unfortunately, we do not sell A5 colored paper, so that part of your request could not be fulfilled. However, since you ordered in bulk, a discount has been applied to ensure you receive the best value. We appreciate your business!
+ORDER CONFIRMED
+- 500 x Glossy paper (you asked for: A4 glossy paper) at $0.20 each: $100.00. Delivery: 2025-04-12.
+- 1,000 x Matte paper (you asked for: A4 matte paper) at $0.18 each: $180.00. Delivery: 2025-04-12.
+- 3,000 x Recycled paper (you asked for: A4 recycled paper) at $0.08 each: $240.00. Delivery: 2025-04-15.
+Subtotal: $520.00
+Bulk discount: 10% (-$52.00), because the order reaches $500.
+Total: $468.00
+PRODUCTS NOT INCLUDED
+- 2000 sheets of A5 colored paper: We do not sell this product in size A5."
+9,2025-04-07,46763.399999999994,4660.049999999999,"Hello! Thank you for your order request. Unfortunately, we are unable to fulfill your order as requested. We do not sell A3 glossy paper, and we cannot deliver the A4 white printer paper by your requested date. Additionally, we sell kraft paper envelopes by the unit, so please let us know how many units you would like. We appreciate your understanding!
+ORDER NOT COMPLETED: nothing was sold or charged.
+PRODUCTS NOT INCLUDED
+- 100 sheets of A3 glossy paper: We do not sell this product in size A3.
+- 50 packets of 100% recycled kraft paper envelopes: We sell by the unit and not by the package. Please tell us how many units you need.
+- 200 x A4 paper (you asked for: A4 white printer paper): We cannot deliver it by 2025-04-10. The earliest delivery date is 2025-04-12."
+13,2025-04-08,46763.399999999994,4660.049999999999,"Hello! Thank you for your order request. Unfortunately, we are unable to deliver both the A4 printing paper and cardstock by your requested date. If you have any other questions or need assistance, feel free to reach out!
+ORDER NOT COMPLETED: nothing was sold or charged.
+PRODUCTS NOT INCLUDED
+- 500 x A4 paper (you asked for: A4 printing paper): We cannot deliver it by 2025-04-10. The earliest delivery date is 2025-04-13.
+- 200 x Cardstock: We cannot deliver it by 2025-04-10. The earliest delivery date is 2025-04-13."
+12,2025-04-08,46774.799999999996,4660.049999999999,"Hello! Thank you for your order. We are pleased to inform you that we have successfully fulfilled your request for colorful cardstock, standard printer paper, and paper napkins. Your items will be delivered by the requested date. We appreciate your business and hope you have a wonderful party!
+ORDER CONFIRMED
+- 200 x Cardstock (you asked for: colorful cardstock) at $0.15 each: $30.00. Delivery: 2025-04-13.
+- 500 x A4 paper (you asked for: standard printer paper) at $0.05 each: $25.00. Delivery: 2025-04-13.
+- 100 x Paper napkins at $0.02 each: $2.00. Delivery: 2025-04-10.
+Subtotal: $57.00
+Total: $57.00"
+10,2025-04-08,46803.799999999996,4660.049999999999,"Hello! Thank you for your order of high-quality glossy paper and sturdy cardstock. I'm pleased to inform you that both items can be delivered on time, which meets your requested date. Your order has been successfully fulfilled. If you have any further questions or need assistance, feel free to reach out!
+ORDER CONFIRMED
+- 500 x Glossy paper (you asked for: high-quality glossy paper) at $0.20 each: $100.00. Delivery: 2025-04-13.
+- 300 x Cardstock (you asked for: sturdy cardstock) at $0.15 each: $45.00. Delivery: 2025-04-13.
+Subtotal: $145.00
+Total: $145.00"
+11,2025-04-08,46814.6,4660.049999999999,"Hello! Thank you for your order. We are pleased to inform you that we have successfully fulfilled your request for A4 matte paper. Unfortunately, we do not offer A3 glossy paper, which is why that part of your order could not be processed. If you have any further questions or need assistance, feel free to reach out!
+ORDER CONFIRMED
+- 300 x Matte paper (you asked for: A4 matte paper) at $0.18 each: $54.00. Delivery: 2025-04-13.
+Subtotal: $54.00
+Total: $54.00
+PRODUCTS NOT INCLUDED
+- 500 sheets of A3 glossy paper: We do not sell this product in size A3."
+14,2025-04-09,46829.6,4660.049999999999,"Hello! Thank you for your order. We are pleased to inform you that we have successfully fulfilled your order for cardstock. Unfortunately, we were unable to deliver the A4 paper and poster paper by your requested date. If you have any further questions or need assistance, feel free to reach out!
+ORDER CONFIRMED
+- 500 x Cardstock at $0.15 each: $75.00. Delivery: 2025-04-14.
+Subtotal: $75.00
+Total: $75.00
+PRODUCTS NOT INCLUDED
+- 5,000 x A4 paper: We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-17.
+- 2,000 x Poster paper (you asked for: poster paper in various colors): We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-17."
+15,2025-04-12,46829.6,4660.049999999999,"Hello! Thank you for your interest in our paper supplies. Unfortunately, we are unable to fulfill your order as requested. We do not sell A3 colored paper or cardboard for signage. Additionally, while we do offer A4 white paper, we cannot deliver it by your requested date. Please let us know if you would like to adjust your order or if there's anything else we can assist you with!
+ORDER NOT COMPLETED: nothing was sold or charged.
+PRODUCTS NOT INCLUDED
+- 5,000 sheets of A3 colored paper (assorted colors): We do not sell this product in size A3.
+- 500 reams of cardboard for signage: We do not sell this product.
+- 10,000 x A4 paper (you asked for: A4 white paper): We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-20."
+16,2025-04-13,46829.6,4660.049999999999,"Hello! Thank you for your order request. Unfortunately, we are unable to fulfill your order for the A4 printer paper, colorful construction paper, and poster board. Additionally, we do not sell rigid boards, only paper. Please let us know if you would like to adjust your order or if there's anything else we can assist you with!
+ORDER NOT COMPLETED: nothing was sold or charged.
+PRODUCTS NOT INCLUDED
+- 100 sheets of poster board: We do not sell rigid boards, only paper.
+- 500 x A4 paper (you asked for: A4 printer paper): We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-18.
+- 200 x Construction paper (you asked for: colorful construction paper): We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-18."
+17,2025-04-14,46879.6,4610.049999999999,"Hello! Thank you for your order request. We are pleased to inform you that your order for paper plates has been successfully fulfilled and will be delivered soon. Unfortunately, we could not fulfill the other items in your order due to delivery constraints. If you have any further questions or need assistance, please let us know!
+ORDER CONFIRMED
+- 500 x Paper plates (you asked for: paper plates (biodegradable)) at $0.10 each: $50.00. Delivery: 2025-04-15.
+  Please note: our catalog does not confirm that this product is biodegradable.
+Subtotal: $50.00
+Total: $50.00
+PRODUCTS NOT INCLUDED
+- 500 sheets of A3 colored paper (assorted colors): We do not sell this product in size A3.
+- 1,000 x A4 paper (you asked for: A4 white printer paper): We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-19.
+- 2,000 x Paper napkins (you asked for: table napkins): We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-22.
+- 1,000 x Paper cups (you asked for: paper cups (biodegradable)): We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-19."
+18,2025-04-14,46879.6,4610.049999999999,"Hello! Thank you for your order request for paper supplies for your upcoming ceremony. Unfortunately, we are unable to deliver the requested items by your desired date. The high-quality white cardstock and standard printing paper cannot be delivered on time, and we also cannot fulfill the request for colored paper in assorted colors. Please let us know if you would like to adjust your order or if there's anything else we can assist you with!
+ORDER NOT COMPLETED: nothing was sold or charged.
+PRODUCTS NOT INCLUDED
+- 500 x Cardstock (you asked for: high-quality white cardstock): We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-19.
+- 1,000 x A4 paper (you asked for: standard printing paper): We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-19.
+- 200 x Colored paper (you asked for: colored paper in assorted colors): We cannot deliver it by 2025-04-15. The earliest delivery date is 2025-04-16."
+19,2025-04-15,46909.6,4610.049999999999,"Dear Customer,
+
+Thank you for reaching out to us! We are pleased to inform you that we have successfully processed your order for cardstock in assorted colors. Unfortunately, we were unable to fulfill your requests for glossy paper and matte paper due to product availability and delivery constraints. 
+
+If you have any further questions or need assistance, feel free to ask!
+ORDER CONFIRMED
+- 1,000 x Cardstock (you asked for: cardstock in assorted colors) at $0.15 each: $150.00. Delivery: 2025-04-20.
+Subtotal: $150.00
+Total: $150.00
+PRODUCTS NOT INCLUDED
+- 1500 sheets of A3 matte paper: We do not sell this product in size A3.
+- 2,000 x Glossy paper (you asked for: A4 glossy paper): We cannot deliver it by 2025-04-20. The earliest delivery date is 2025-04-23."
+20,2025-04-17,47743.8,3911.0499999999997,"Hello! Thank you for your order. We are pleased to inform you that we can deliver the flyers and large posters on time. Unfortunately, we do not sell tickets, so that part of your request could not be fulfilled. However, we have applied a discount to your order due to the bulk purchase. We appreciate your business and wish you great success with your upcoming concert!
+ORDER CONFIRMED
+- 5,000 x Flyers at $0.15 each: $750.00. Delivery: 2025-04-25.
+- 2,000 x Large poster paper (24x36 inches) (you asked for: posters) at $1.00 each: $2,000.00. Delivery: 2025-04-25.
+Subtotal: $2,750.00
+Bulk discount: 10% (-$275.00), because the order reaches $500.
+Total: $2,475.00
+PRODUCTS NOT INCLUDED
+- 10,000 tickets: We do not sell this product."
